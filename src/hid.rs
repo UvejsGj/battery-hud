@@ -1,7 +1,7 @@
 //! Talks to Logitech receivers and wired mice through the Windows HID files.
 
 use crate::hidpp::{LONG_REPORT, SHORT_REPORT};
-use crate::mouse::{OnReport, Transport};
+use crate::logitech::{OnReport, Transport};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::windows::fs::OpenOptionsExt;

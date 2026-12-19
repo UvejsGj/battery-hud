@@ -5,6 +5,7 @@ use serde::Deserialize;
 #[serde(default, rename_all = "PascalCase")]
 pub struct Settings {
     pub push_interval_seconds: u64,
+    pub page_seconds: u64,
     pub mouse_poll_seconds: u64,
     pub pods_stale_seconds: u64,
     pub air_pods: AirPodsSettings,
@@ -23,6 +24,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             push_interval_seconds: 5,
+            page_seconds: 5,
             mouse_poll_seconds: 30,
             pods_stale_seconds: 120,
             air_pods: AirPodsSettings::default(),

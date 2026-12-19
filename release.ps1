@@ -25,6 +25,6 @@ $folder = Join-Path $PSScriptRoot "dist\$name"
 if (Test-Path $folder) { Remove-Item $folder -Recurse }
 New-Item -ItemType Directory "$folder\tools" | Out-Null
 Copy-Item "$built\battery-hud.exe", appsettings.json, README.md, LICENSE.txt, THIRD-PARTY.txt $folder
-Copy-Item "$built\mouse-probe.exe", "$built\airpods-sniffer.exe" "$folder\tools"
+Copy-Item "$built\battery-probe.exe", "$built\airpods-sniffer.exe" "$folder\tools"
 Compress-Archive $folder "$folder.zip" -Force
 Get-FileHash "$folder.zip" | Format-List Hash, Path

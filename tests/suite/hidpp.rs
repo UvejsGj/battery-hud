@@ -8,13 +8,22 @@ fn report(text: &str, length: usize) -> Vec<u8> {
     bytes
 }
 
-const ASK: Call = Call { device: 1, feature: 5, function: 1 };
+const ASK: Call = Call { software: 0x0B, device: 1, feature: 5, function: 1 };
 
 #[test]
 fn request_is_a_zero_padded_long_report() {
-    let lookup = Call { device: 1, feature: 0, function: 0 };
+    let lookup = Call { software: 0x0B, device: 1, feature: 0, function: 0 };
     assert_eq!(lookup.request(&[0x10, 0x04]).to_vec(), report("11 01 00 0B 10 04", 20));
     assert_eq!(ASK.request(&[]).to_vec(), report("11 01 05 1B", 20));
+}
+
+/// The mouse and the keyboard are read at the same time, and every reader sees all replies.
+#[test]
+fn readers_do_not_take_each_others_replies() {
+    let keyboard = Call { software: 0x0C, ..ASK };
+    assert_eq!(keyboard.request(&[])[3], 0x1C);
+    assert!(keyboard.reply(&report("11 01 05 1C 52", 20)).is_some());
+    assert_eq!(keyboard.reply(&report("11 01 05 1B 52", 20)), None);
 }
 
 #[test]

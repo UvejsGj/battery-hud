@@ -12,9 +12,9 @@ impl Level {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct MouseStatus {
+pub struct DeviceStatus {
     pub level: Level,
-    /// What the mouse calls itself, or None when it does not say.
+    /// What the device calls itself, or None when it does not say.
     pub name: Option<String>,
 }
 

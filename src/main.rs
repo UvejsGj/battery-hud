@@ -1,12 +1,12 @@
 #![windows_subsystem = "windows"] // no console window
 
 use battery_hud::gamesense::{self, GameSense};
-use battery_hud::mouse::MouseReader;
+use battery_hud::logitech::{Kind, LogitechReader};
 use battery_hud::settings::Settings;
 use battery_hud::startup::Autostart;
 use battery_hud::tray::{self, Tray};
-use battery_hud::updater::{Event, Options, Updater};
-use battery_hud::{airpods, display, hid, startup};
+use battery_hud::updater::{Event, Mouse, Options, Updater};
+use battery_hud::{airpods, bluetooth, display, hid, others, startup};
 use std::error::Error;
 use std::io::ErrorKind;
 use std::sync::mpsc::channel;
@@ -24,10 +24,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     };
 
     let settings = load_settings()?;
+    let mouse_poll = Duration::from_secs(settings.mouse_poll_seconds.max(1));
     let options = Options {
         push_every: Duration::from_secs(settings.push_interval_seconds.max(1)),
-        mouse_poll: Duration::from_secs(settings.mouse_poll_seconds),
+        mouse_poll,
         pods_stale: Duration::from_secs(settings.pods_stale_seconds),
+        page_time: Duration::from_secs(settings.page_seconds.max(1)),
     };
 
     let (events, inbox) = channel();
@@ -36,18 +38,35 @@ fn run() -> Result<(), Box<dyn Error>> {
         move || _ = events.send(Event::Mouse)
     };
 
+    let (wake_others, others_inbox) = channel();
+    let others_may_have_changed = move || _ = wake_others.send(());
+    let refresh = {
+        let (mouse, others) = (mouse_may_have_changed.clone(), others_may_have_changed.clone());
+        move || {
+            mouse();
+            others();
+        }
+    };
     let mouse_used = {
         let events = events.clone();
         move |product| _ = events.send(Event::Moved(product))
     };
 
-    let tray = Tray::new(mouse_may_have_changed.clone(), mouse_used, Autostart::for_this_program()?)?;
+    let tray = Tray::new(refresh, mouse_used, Autostart::for_this_program()?)?;
+
+    let mut keyboard = LogitechReader::new(Kind::Keyboard, hid::open_all, others_may_have_changed);
+    let read_others = move || {
+        let keyboard = others::known(keyboard.read(), "KEYBOARD");
+        keyboard.into_iter().chain(bluetooth::headsets()).collect()
+    };
+    let tell = events.clone();
+    others::watch(read_others, mouse_poll, others_inbox, move |devices| _ = tell.send(Event::Others(devices)));
     airpods::watch(settings.air_pods, move |pods| _ = events.send(Event::Pods(pods)));
 
-    let mouse = MouseReader::new(hid::open_all, mouse_may_have_changed);
+    let mouse = LogitechReader::new(Kind::Mouse, hid::open_all, mouse_may_have_changed);
     let screen = GameSense::new(|| gamesense::parse_address(&std::fs::read_to_string(gamesense::core_props_path())?));
     std::thread::spawn(move || {
-        Updater::new(mouse, screen, options).run(inbox, |lines, gg_answers| tray.set_tooltip(display::tooltip(lines, gg_answers)))
+        Updater::new(mouse, screen, options).run(inbox, |devices, gg_answers| tray.set_tooltip(display::tooltip(devices, gg_answers)))
     });
 
     tray.run();

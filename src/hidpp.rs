@@ -5,12 +5,11 @@ use crate::model::Level;
 pub const LONG_REPORT: usize = 20;
 pub const SHORT_REPORT: usize = 7;
 
-/// Marks our requests, so that replies to other programs (G HUB) can be told apart.
-const SOFTWARE_ID: u8 = 0x0B;
-
 /// A function of a feature on one device behind a receiver.
 #[derive(Clone, Copy, Debug)]
 pub struct Call {
+    /// Marks our requests (1 to 15), so that replies to other programs such as G HUB can be told apart.
+    pub software: u8,
     pub device: u8,
     pub feature: u8,
     pub function: u8,
@@ -24,7 +23,7 @@ pub enum Reply {
 
 impl Call {
     fn function_byte(self) -> u8 {
-        self.function << 4 | SOFTWARE_ID
+        self.function << 4 | self.software
     }
 
     pub fn request(self, parameters: &[u8]) -> [u8; LONG_REPORT] {

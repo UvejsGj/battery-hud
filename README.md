@@ -1,25 +1,29 @@
 # Battery HUD
 
-Shows the battery of your Logitech mouse, and of your AirPods, on the screen of your SteelSeries keyboard.
+Shows the battery of your Logitech mouse and other wireless devices on the screen of your SteelSeries keyboard.
 
 <p>
   <img src="assets/screen-g502.jpg" width="49%" alt="Keyboard screen showing G502 X PLUS 84%">
   <img src="assets/screen-superlight.jpg" width="49%" alt="Keyboard screen showing PRO X 2 55%">
 </p>
 
-The screen follows the mouse you are using. With AirPods it looks like this:
+The screen follows the mouse you are using. With more devices it shows two at a time and changes every five
+seconds, then starts over. With AirPods it looks like this:
 
 ```
 G502 X PLUS 82%
 L70 R80 C100
 ```
 
-`+` after a number means charging, `--` means unknown. The second line appears once AirPods are found.
+`+` after a number means charging, `--` means unknown. Devices that are not connected are left out.
 
 **This is a beta.** So far it has been tested on one PC, with a G502 X Plus, a Pro X Superlight 2 (which calls
 itself `PRO X 2`) and a wired SteelSeries Apex 5.
-AirPods support is experimental: it has not been tested with real AirPods yet, and left and right may be
-swapped.
+These are experimental, because they have not been tested with real devices yet:
+
+- AirPods. Left and right may be swapped.
+- Logitech wireless keyboards.
+- Bluetooth headsets that tell Windows their battery level. Windows shows it in its Bluetooth settings.
 
 ## What you need
 
@@ -27,7 +31,7 @@ swapped.
 - A SteelSeries keyboard with a screen, and SteelSeries GG running
 - A wireless Logitech gaming mouse that reports its battery over HID++ 2.0, as recent Lightspeed mice do.
   G HUB is not needed.
-- For AirPods: Bluetooth switched on
+- For AirPods and other Bluetooth headsets: Bluetooth switched on
 
 ## Install
 
@@ -56,8 +60,9 @@ Edit `appsettings.json` beside the program, then start the app again:
 | Setting | Default | Meaning |
 |---|---|---|
 | `PushIntervalSeconds` | 5 | How often the screen is sent even if nothing changed, and how often a missing mouse is looked for. Keep it under 60. |
-| `MousePollSeconds` | 30 | How often the mouse is read even if it reported nothing |
-| `PodsStaleSeconds` | 120 | Show `PODS --` after this long without an AirPods signal |
+| `PageSeconds` | 5 | How long two devices stay on the screen before the next ones |
+| `MousePollSeconds` | 30 | How often the devices are read even if they reported nothing |
+| `PodsStaleSeconds` | 120 | Leave the AirPods out after this long without a signal |
 | `AirPods.MinRssi` | -65 | Ignore AirPods with a weaker signal than this (dBm) |
 | `AirPods.ModelId` | null | Only accept this model (decimal), to ignore other people's AirPods |
 
@@ -66,14 +71,15 @@ Edit `appsettings.json` beside the program, then start the app again:
 Please [open an issue](https://github.com/UvejsGj/battery-hud/issues) with your mouse, your keyboard, the version at the top of the tray menu, and the output of
 the matching tool in the `tools` folder, run from a terminal:
 
-- `mouse-probe.exe` prints the battery of every Logitech mouse it finds. `mouse-probe.exe 60` reads 60 times.
+- `battery-probe.exe` prints the battery of every Logitech mouse and keyboard and Bluetooth headset it finds.
+  `battery-probe.exe 60` reads 60 times.
 - `airpods-sniffer.exe` prints nearby AirPods signals, with the number to use for `AirPods.ModelId`.
 
 Good to know:
 
 - If you have several Logitech mice, the one you are using is shown. Two mice on receivers of the same model
   cannot be told apart.
-- Long mouse names are shortened to 11 characters so that the percentage always fits.
+- Long names are shortened to 11 characters so that the percentage always fits.
 
 ## Build it yourself
 

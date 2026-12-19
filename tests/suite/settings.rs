@@ -10,6 +10,7 @@ fn missing_values_keep_their_defaults() {
     let settings = Settings::parse(r#"{ "MousePollSeconds": 60, "AirPods": { "ModelId": 8228 } }"#).unwrap();
     assert_eq!(settings.mouse_poll_seconds, 60);
     assert_eq!(settings.push_interval_seconds, 5);
+    assert_eq!(settings.page_seconds, 5);
     assert_eq!(settings.air_pods.model_id, Some(0x2024));
     assert_eq!(settings.air_pods.min_rssi, -65);
 }

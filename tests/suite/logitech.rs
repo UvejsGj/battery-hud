@@ -1,7 +1,7 @@
 use crate::{charging, level};
 use battery_hud::hidpp::{self, Reply};
-use battery_hud::model::{Level, MouseStatus};
-use battery_hud::mouse::{MouseReader, OnReport, Transport};
+use battery_hud::model::{Level, DeviceStatus};
+use battery_hud::logitech::{Kind, LogitechReader, OnReport, Transport};
 use battery_hud::updater::Mouse;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
@@ -75,11 +75,16 @@ fn product(index: usize) -> u16 {
     0xC500 + index as u16
 }
 
-fn setup(scripts: &[Script]) -> (Arc<World>, MouseReader) {
+fn setup(scripts: &[Script]) -> (Arc<World>, LogitechReader) {
+    setup_for(Kind::Mouse, scripts)
+}
+
+fn setup_for(kind: Kind, scripts: &[Script]) -> (Arc<World>, LogitechReader) {
     let world = Arc::new(World::default());
     world.connect(scripts);
     let (open, change) = (world.clone(), world.clone());
-    let reader = MouseReader::new(
+    let reader = LogitechReader::new(
+        kind,
         move || {
             let count = open.connected.lock().unwrap().len();
             open.opened.fetch_add(count, SeqCst);
@@ -140,8 +145,22 @@ fn superlight(r: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-fn status(level: Level, name: Option<&str>) -> MouseStatus {
-    MouseStatus { level, name: name.map(String::from) }
+/// One receiver with a keyboard on index 1 and a mouse on index 2.
+fn keyboard_and_mouse(r: &[u8]) -> Option<Vec<u8>> {
+    let keyboard = r[1] == 1;
+    match r {
+        _ if r[1] > 2 => absent(r),
+        _ if is_lookup(r, 0x1004) => ok(r, &[5]),
+        _ if is_lookup(r, 0x0005) => ok(r, &[3]),
+        _ if is_call(r, 3, 2) => ok(r, &[if keyboard { 0 } else { 3 }]),
+        _ if is_call(r, 3, 1) => ok(r, if keyboard { b"G915 TKL" } else { b"G502 X PLUS" }),
+        _ if is_call(r, 5, 1) => ok(r, &[if keyboard { 60 } else { 82 }, 4, 0, 0]),
+        _ => absent(r),
+    }
+}
+
+fn status(level: Level, name: Option<&str>) -> DeviceStatus {
+    DeviceStatus { level, name: name.map(String::from) }
 }
 
 const G502: Option<&str> = Some("G502 X PLUS");
@@ -256,6 +275,20 @@ fn battery_change_is_reported_at_once() {
 }
 
 #[test]
+fn keyboard_and_mouse_on_one_receiver_are_told_apart() {
+    let (_, mut mouse) = setup(&[keyboard_and_mouse]);
+    assert_eq!(mouse.read(), status(level(82), G502));
+    let (_, mut keyboard) = setup_for(Kind::Keyboard, &[keyboard_and_mouse]);
+    assert_eq!(keyboard.read(), status(level(60), Some("G915 TKL")));
+}
+
+#[test]
+fn mouse_is_never_shown_as_a_keyboard() {
+    let (_, mut keyboard) = setup_for(Kind::Keyboard, &[g502, superlight, nameless]);
+    assert_eq!(keyboard.read(), status(Level::UNKNOWN, None));
+}
+
+#[test]
 fn the_mouse_that_moves_is_shown() {
     let (world, mut mouse) = setup(&[g502, superlight]);
     assert_eq!(mouse.read(), status(level(82), G502));
@@ -334,6 +367,6 @@ fn name_of_the_other_mouse_is_not_kept_when_the_new_one_is_slow() {
 
 #[test]
 fn fake_replies_are_real_replies() {
-    let call = hidpp::Call { device: 1, feature: 0, function: 0 };
+    let call = hidpp::Call { software: 0x0B, device: 1, feature: 0, function: 0 };
     assert_eq!(call.reply(&absent(&call.request(&[])).unwrap()), Some(Reply::Error(8)));
 }

@@ -1,9 +1,11 @@
 mod airpods;
+mod bluetooth;
 mod display;
 mod gamesense;
 mod hidpp;
+mod logitech;
 mod motion;
-mod mouse;
+mod others;
 mod settings;
 mod startup;
 mod updater;

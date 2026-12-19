@@ -1,0 +1,23 @@
+mod airpods;
+mod display;
+mod gamesense;
+mod hidpp;
+mod mouse;
+mod settings;
+mod startup;
+mod updater;
+
+use battery_hud::model::Level;
+
+fn level(percent: u8) -> Level {
+    Level { percent: Some(percent), charging: false }
+}
+
+fn charging(percent: u8) -> Level {
+    Level { percent: Some(percent), charging: true }
+}
+
+/// Parses "11 01 05" into bytes.
+fn hex(text: &str) -> Vec<u8> {
+    text.split_whitespace().map(|b| u8::from_str_radix(b, 16).unwrap()).collect()
+}

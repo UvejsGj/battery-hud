@@ -1,0 +1,243 @@
+use crate::{charging, level};
+use battery_hud::hidpp::{self, Reply};
+use battery_hud::model::{Level, MouseStatus};
+use battery_hud::mouse::{MouseReader, OnReport, Transport};
+use battery_hud::updater::Mouse;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+type Script = fn(&[u8]) -> Option<Vec<u8>>;
+
+/// Everything the fake receivers and the test share.
+#[derive(Default)]
+struct World {
+    /// One script per connected receiver: payload bytes, an error, or silence (None).
+    connected: Mutex<Vec<Script>>,
+    requests: Mutex<Vec<(usize, Vec<u8>)>>,
+    listeners: Mutex<Vec<OnReport>>,
+    opened: AtomicUsize,
+    closed: AtomicUsize,
+    changes: AtomicUsize,
+}
+
+struct FakeTransport {
+    world: Arc<World>,
+    index: usize,
+}
+
+impl Transport for FakeTransport {
+    fn request(&self, report: &[u8], is_reply: &dyn Fn(&[u8]) -> bool, _: Duration) -> Option<Vec<u8>> {
+        self.world.requests.lock().unwrap().push((self.index, report.to_vec()));
+        let script = *self.world.connected.lock().unwrap().get(self.index)?;
+        let reply = script(report);
+        assert!(reply.iter().all(|r| is_reply(r)));
+        reply
+    }
+
+    fn listen(&self, on_report: OnReport) {
+        self.world.listeners.lock().unwrap().push(on_report);
+    }
+}
+
+impl Drop for FakeTransport {
+    fn drop(&mut self) {
+        self.world.closed.fetch_add(1, SeqCst);
+    }
+}
+
+impl World {
+    fn connect(&self, scripts: &[Script]) {
+        *self.connected.lock().unwrap() = scripts.to_vec();
+    }
+
+    fn lookups(&self, feature: u16) -> usize {
+        self.requests.lock().unwrap().iter().filter(|(_, r)| is_lookup(r, feature)).count()
+    }
+
+    fn open_now(&self) -> usize {
+        self.opened.load(SeqCst) - self.closed.load(SeqCst)
+    }
+
+    fn send(&self, report: &[u8]) {
+        for listener in self.listeners.lock().unwrap().iter() {
+            listener(report);
+        }
+    }
+}
+
+fn setup(scripts: &[Script]) -> (Arc<World>, MouseReader) {
+    let world = Arc::new(World::default());
+    world.connect(scripts);
+    let (open, change) = (world.clone(), world.clone());
+    let reader = MouseReader::new(
+        move || {
+            let count = open.connected.lock().unwrap().len();
+            open.opened.fetch_add(count, SeqCst);
+            (0..count)
+                .map(|index| Box::new(FakeTransport { world: open.clone(), index }) as Box<dyn Transport>)
+                .collect()
+        },
+        move || { change.changes.fetch_add(1, SeqCst); },
+    );
+    (world, reader)
+}
+
+fn is_lookup(r: &[u8], feature: u16) -> bool {
+    r[2] == 0 && r[3] >> 4 == 0 && u16::from_be_bytes([r[4], r[5]]) == feature
+}
+
+fn is_call(r: &[u8], feature_index: u8, function: u8) -> bool {
+    r[2] == feature_index && r[3] >> 4 == function
+}
+
+fn ok(request: &[u8], payload: &[u8]) -> Option<Vec<u8>> {
+    let mut report = request[..4].to_vec();
+    report.extend(payload);
+    report.resize(20, 0);
+    Some(report)
+}
+
+/// What a receiver answers when the device is not there or not awake.
+fn absent(r: &[u8]) -> Option<Vec<u8>> {
+    Some(vec![0x10, r[1], 0x8F, r[2], r[3], 0x08, 0x00])
+}
+
+/// A mouse on device index 1 with the unified battery feature at index 5, and no name.
+fn nameless(r: &[u8]) -> Option<Vec<u8>> {
+    match r {
+        _ if r[1] != 1 => absent(r),
+        _ if is_lookup(r, 0x1004) => ok(r, &[5]),
+        _ if is_call(r, 5, 1) => ok(r, &[82, 4, 0, 0]),
+        _ => absent(r),
+    }
+}
+
+/// The same mouse, also reporting a name through feature index 3.
+fn g502(r: &[u8]) -> Option<Vec<u8>> {
+    match r {
+        _ if r[1] == 1 && is_lookup(r, 0x0005) => ok(r, &[3]),
+        _ if r[1] == 1 && is_call(r, 3, 1) => ok(r, b"G502 X PLUS"),
+        _ => nameless(r),
+    }
+}
+
+fn status(level: Level, name: Option<&str>) -> MouseStatus {
+    MouseStatus { level, name: name.map(String::from) }
+}
+
+const G502: Option<&str> = Some("G502 X PLUS");
+
+#[test]
+fn reads_level_and_name() {
+    let (_, mut mouse) = setup(&[g502]);
+    assert_eq!(mouse.read(), status(level(82), G502));
+}
+
+#[test]
+fn later_reads_only_ask_for_the_level() {
+    let (world, mut mouse) = setup(&[g502]);
+    mouse.read();
+    world.requests.lock().unwrap().clear();
+    assert_eq!(mouse.read(), status(level(82), G502));
+    assert_eq!(world.requests.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn falls_back_to_the_voltage_feature() {
+    let (_, mut mouse) = setup(&[|r| match r {
+        _ if is_lookup(r, 0x1004) => ok(r, &[0]),
+        _ if is_lookup(r, 0x1001) => ok(r, &[6]),
+        _ if is_call(r, 6, 0) => ok(r, &[0x0E, 0xE3, 0x00]),
+        _ => absent(r),
+    }]);
+    assert_eq!(mouse.read().level, level(50));
+}
+
+#[test]
+fn no_receiver_means_unknown() {
+    let (_, mut mouse) = setup(&[]);
+    assert_eq!(mouse.read(), status(Level::UNKNOWN, None));
+}
+
+#[test]
+fn uses_the_receiver_that_has_a_mouse_and_closes_the_others() {
+    let (world, mut mouse) = setup(&[absent, g502]);
+    assert_eq!(mouse.read().level, level(82));
+    assert_eq!(world.open_now(), 1);
+}
+
+#[test]
+fn sleeping_mouse_keeps_its_name_and_comes_back() {
+    let (world, mut mouse) = setup(&[g502]);
+    mouse.read();
+    world.connect(&[absent]);
+    assert_eq!(mouse.read(), status(Level::UNKNOWN, G502));
+    assert_eq!(world.open_now(), 0);
+    world.connect(&[g502]);
+    assert_eq!(mouse.read(), status(level(82), G502));
+}
+
+#[test]
+fn plugging_in_the_cable_is_followed_within_one_read() {
+    let (world, mut mouse) = setup(&[g502]);
+    mouse.read();
+    world.connect(&[absent, |r| match r {
+        _ if r[1] != 0xFF => absent(r), // a wired mouse answers on index FF
+        _ if is_lookup(r, 0x1004) => ok(r, &[5]),
+        _ if is_call(r, 5, 1) => ok(r, &[83, 4, 1, 0]),
+        _ => absent(r),
+    }]);
+    assert_eq!(mouse.read().level, charging(83));
+}
+
+#[test]
+fn another_mouse_does_not_inherit_the_old_name() {
+    let (world, mut mouse) = setup(&[g502]);
+    mouse.read();
+    world.connect(&[nameless]);
+    world.send(&[]); // no effect
+    world.connect(&[absent]);
+    mouse.read();
+    world.connect(&[nameless]);
+    assert_eq!(mouse.read(), status(level(82), None));
+}
+
+#[test]
+fn slow_reply_is_asked_for_twice() {
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    let (_, mut mouse) = setup(&[|r| if ASKED.fetch_add(1, SeqCst) == 0 { None } else { g502(r) }]);
+    assert_eq!(mouse.read().level, level(82));
+}
+
+/// A late reply to the 0x1004 lookup would look exactly like a reply to the 0x1001 lookup.
+#[test]
+fn voltage_feature_is_not_looked_up_after_a_timeout() {
+    let (world, mut mouse) = setup(&[|r| if is_lookup(r, 0x1004) { None } else { absent(r) }]);
+    assert_eq!(mouse.read().level, Level::UNKNOWN);
+    assert_eq!(world.lookups(0x1001), 0);
+}
+
+#[test]
+fn name_is_asked_for_again_after_a_timeout() {
+    let (world, mut mouse) = setup(&[|r| if is_lookup(r, 0x0005) { None } else { g502(r) }]);
+    assert_eq!(mouse.read(), status(level(82), None));
+    world.connect(&[g502]);
+    assert_eq!(mouse.read(), status(level(82), G502));
+}
+
+#[test]
+fn battery_change_is_reported_at_once() {
+    let (world, mut mouse) = setup(&[g502]);
+    mouse.read();
+    world.send(&[0x11, 1, 7, 0, 1, 2, 3]); // some other feature
+    assert_eq!(world.changes.load(SeqCst), 0);
+    world.send(&[0x11, 1, 5, 0, 82, 8, 1]);
+    assert_eq!(world.changes.load(SeqCst), 1);
+}
+
+#[test]
+fn fake_replies_are_real_replies() {
+    let call = hidpp::Call { device: 1, feature: 0, function: 0 };
+    assert_eq!(call.reply(&absent(&call.request(&[])).unwrap()), Some(Reply::Error(8)));
+}

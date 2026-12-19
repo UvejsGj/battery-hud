@@ -1,0 +1,163 @@
+use crate::{charging, level};
+use battery_hud::model::{Level, MouseStatus, PodsStatus};
+use battery_hud::updater::{Display, Event, Mouse, Options, Updater};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+#[derive(Clone)]
+struct FakeMouse(Arc<Mutex<(Level, usize)>>);
+
+impl FakeMouse {
+    fn set(&self, level: Level) { self.0.lock().unwrap().0 = level; }
+    fn reads(&self) -> usize { self.0.lock().unwrap().1 }
+}
+
+impl Mouse for FakeMouse {
+    fn read(&mut self) -> MouseStatus {
+        let mut state = self.0.lock().unwrap();
+        state.1 += 1;
+        MouseStatus { level: state.0, name: None }
+    }
+}
+
+#[derive(Clone, Default)]
+struct FakeScreen(Arc<Mutex<Vec<[String; 2]>>>);
+
+impl FakeScreen {
+    fn shown(&self) -> Vec<[String; 2]> { self.0.lock().unwrap().clone() }
+    fn count(&self) -> usize { self.0.lock().unwrap().len() }
+}
+
+impl Display for FakeScreen {
+    fn show(&mut self, lines: &[String; 2]) -> bool {
+        self.0.lock().unwrap().push(lines.clone());
+        false // GG being away must not change anything
+    }
+}
+
+fn setup(push_every: u64) -> (FakeMouse, FakeScreen, Updater<FakeMouse, FakeScreen>) {
+    setup_with(Duration::from_secs(push_every))
+}
+
+fn setup_with(push_every: Duration) -> (FakeMouse, FakeScreen, Updater<FakeMouse, FakeScreen>) {
+    let mouse = FakeMouse(Arc::new(Mutex::new((level(82), 0))));
+    let screen = FakeScreen::default();
+    let options = Options {
+        push_every,
+        mouse_poll: Duration::from_secs(30),
+        pods_stale: Duration::from_secs(120),
+    };
+    (mouse.clone(), screen.clone(), Updater::new(mouse, screen, options))
+}
+
+fn pods(left: u8, at: Instant) -> Event {
+    Event::Pods(PodsStatus { left: level(left), right: level(80), case: level(100), at })
+}
+
+fn secs(seconds: u64) -> Duration { Duration::from_secs(seconds) }
+
+#[test]
+fn first_tick_reads_the_mouse_and_shows_both_lines() {
+    let (_, screen, mut updater) = setup(5);
+    updater.tick(Instant::now());
+    assert_eq!(screen.shown(), [["MOUSE 82%", ""]]);
+}
+
+#[test]
+fn ticks_read_the_mouse_only_when_the_poll_time_has_passed() {
+    let (mouse, screen, mut updater) = setup(5);
+    let start = Instant::now();
+    for (at, reads) in [(0, 1), (10, 1), (29, 1), (30, 2), (35, 2)] {
+        updater.tick(start + secs(at));
+        assert_eq!(mouse.reads(), reads, "at {at} s");
+    }
+    assert_eq!(screen.count(), 5);
+}
+
+#[test]
+fn missing_mouse_is_looked_for_at_every_tick() {
+    let (mouse, _, mut updater) = setup(5);
+    mouse.set(Level::UNKNOWN);
+    let start = Instant::now();
+    updater.tick(start);
+    updater.tick(start + secs(5));
+    assert_eq!(mouse.reads(), 2);
+}
+
+#[test]
+fn old_pods_values_disappear() {
+    let (_, screen, mut updater) = setup(5);
+    let start = Instant::now();
+    updater.handle([pods(70, start)], start);
+    updater.tick(start + secs(121));
+    assert_eq!(screen.shown().iter().map(|l| l[1].as_str()).collect::<Vec<_>>(), ["L70 R80 C100", "PODS --"]);
+}
+
+#[test]
+fn mouse_change_is_read_and_shown_at_once() {
+    let (mouse, screen, mut updater) = setup(5);
+    let start = Instant::now();
+    updater.tick(start);
+    mouse.set(charging(83));
+    updater.handle([Event::Mouse], start + secs(1));
+    assert_eq!(screen.shown()[1][0], "MOUSE 83%+");
+}
+
+#[test]
+fn burst_of_changes_is_handled_once() {
+    let (mouse, screen, mut updater) = setup(5);
+    let now = Instant::now();
+    updater.handle([Event::Mouse, pods(60, now), Event::Mouse, pods(70, now), Event::Mouse], now);
+    assert_eq!(mouse.reads(), 1);
+    assert_eq!(screen.shown(), [["MOUSE 82%", "L70 R80 C100"]]);
+}
+
+/// AirPods repeat their signal several times a second.
+#[test]
+fn pods_are_shown_at_once_but_only_when_something_changed() {
+    let (mouse, screen, mut updater) = setup(5);
+    let start = Instant::now();
+    updater.tick(start);
+    for _ in 0..20 {
+        updater.handle([pods(70, start)], start);
+    }
+    updater.handle([pods(60, start)], start);
+    let seconds: Vec<_> = screen.shown().iter().map(|l| l[1].clone()).collect();
+    assert_eq!(seconds, ["", "L70 R80 C100", "L60 R80 C100"]);
+    assert_eq!(mouse.reads(), 1);
+}
+
+#[test]
+fn running_updater_reacts_without_waiting_for_the_timer() {
+    let (mouse, screen, updater) = setup(3600);
+    let (sender, events) = mpsc::channel();
+    let (told, tooltips) = mpsc::channel();
+    let running = std::thread::spawn(move || updater.run(events, move |lines, reached| told.send((lines.clone(), reached)).unwrap()));
+
+    let wait = Duration::from_secs(5);
+    let (lines, reached) = tooltips.recv_timeout(wait).unwrap();
+    assert_eq!((lines[0].as_str(), reached), ("MOUSE 82%", false));
+    mouse.set(charging(83));
+    sender.send(Event::Mouse).unwrap();
+    assert_eq!(tooltips.recv_timeout(wait).unwrap().0[0], "MOUSE 83%+");
+
+    drop(sender);
+    running.join().unwrap();
+    assert_eq!(screen.count(), 2);
+}
+
+/// GG forgets the app after a minute of silence, so a steady stream of signals must not hold back the timer.
+#[test]
+fn timer_still_runs_while_unchanged_signals_keep_coming() {
+    let (_, screen, updater) = setup_with(Duration::from_millis(50));
+    let (sender, events) = mpsc::channel();
+    let running = std::thread::spawn(move || updater.run(events, |_, _| {}));
+    let end = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < end {
+        sender.send(pods(70, Instant::now())).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(sender);
+    running.join().unwrap();
+    assert!(screen.count() >= 5, "only {} pushes", screen.count());
+}

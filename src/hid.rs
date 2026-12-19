@@ -1,8 +1,10 @@
-//! Talks to Logitech receivers, wired mice and the keyboard screen through the Windows HID files.
+//! Talks to receivers, wired mice and the keyboard screen through the Windows HID files.
 
 use crate::hidpp::{LONG_REPORT, SHORT_REPORT};
 use crate::keyboard;
-use crate::logitech::{OnReport, Transport};
+use crate::logitech::{self, OnReport, Transport};
+use crate::motion::BLUETOOTH;
+use crate::{razer, steelseries};
 use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -19,18 +21,17 @@ use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::IO::CancelIoEx;
 use windows::core::PCWSTR;
 
-const LOGITECH: u16 = 0x046D;
-const STEELSERIES: u16 = 0x1038;
+/// Pages from here on are for the maker's own messages.
+const VENDOR_PAGE: u16 = 0xFF00;
 const SHARE_READ_WRITE: u32 = 3;
 
 type Listener = Arc<Mutex<Option<OnReport>>>;
 
-/// One receiver or wired mouse. Windows splits its HID++ interface into a short-report and a long-report
-/// file. Requests go out on the long one, but a receiver says "no such device" on the short one, so both
-/// are read.
+/// One receiver or wired device. Windows splits the HID++ interface of Logitech into a short-report and a
+/// long-report file. Either kind of request can be answered on the other one, so both are read.
 struct HidTransport {
     product: u16,
-    output: File,
+    outputs: Vec<(usize, File)>,
     reports: Receiver<Vec<u8>>,
     readers: Vec<Reader>,
     listener: Listener,
@@ -38,8 +39,9 @@ struct HidTransport {
 
 /// Opens every connected Logitech HID++ interface that can be opened.
 pub fn open_all() -> Vec<Box<dyn Transport>> {
-    let devices: Vec<Device> = 
-        device_paths().into_iter().filter_map(|path| Device::query(path, LOGITECH)).collect();
+    // Windows knows the battery of Bluetooth devices, so they are left to `bluetooth`.
+    let devices: Vec<Device> =
+        devices(logitech::MAKER).filter(|d| !d.path.to_ascii_lowercase().contains(BLUETOOTH)).collect();
     let is = |device: &Device, length| device.input == length && device.output == length;
     devices
         .iter()
@@ -48,17 +50,68 @@ pub fn open_all() -> Vec<Box<dyn Transport>> {
             let short = devices.iter().find(|d| d.interface() == long.interface() && is(d, SHORT_REPORT));
             HidTransport::open(long, short)
         })
-        .map(|transport| Box::new(transport) as Box<dyn Transport>)
         .collect()
+}
+
+/// Opens the connected ones of these products for the maker's own messages. The second number is the USB
+/// interface to use.
+pub fn open_interfaces(maker: u16, wanted: &[(u16, u8)]) -> Vec<Box<dyn Transport>> {
+    let is_wanted = |device: &Device| {
+        let path = device.path.to_ascii_lowercase();
+        let on_interface = |number| path.contains(&format!("&mi_{number:02x}"));
+        device.page >= VENDOR_PAGE
+            && device.input > 0
+            && device.output > 0
+            && wanted.iter().any(|(product, interface)| *product == device.product && on_interface(*interface))
+    };
+    devices(maker).filter(is_wanted).filter_map(|device| HidTransport::open(&device, None)).collect()
+}
+
+/// Opens everything of this maker that has feature reports of this length.
+pub fn open_features(maker: u16, length: usize) -> Vec<Box<dyn razer::Port>> {
+    devices(maker)
+        .filter(|device| device.feature == length)
+        .filter_map(|device| {
+            // Windows keeps mice and keyboards to itself, but feature reports need no access.
+            let file = open_without_access(&device.path).ok()?;
+            Some(Box::new(FeaturePort { product: device.product, file }) as Box<dyn razer::Port>)
+        })
+        .collect()
+}
+
+struct FeaturePort {
+    product: u16,
+    file: File,
+}
+
+impl razer::Port for FeaturePort {
+    fn product(&self) -> u16 {
+        self.product
+    }
+
+    fn name(&self) -> Option<String> {
+        let mut name = [0u16; 127]; // the longest one that USB allows
+        let handle = HANDLE(self.file.as_raw_handle());
+        let size = size_of_val(&name) as u32;
+        let found = unsafe { HidD_GetProductString(handle, name.as_mut_ptr().cast::<c_void>(), size) != 0 };
+        let length = name.iter().position(|c| *c == 0).unwrap_or(name.len());
+        found.then(|| String::from_utf16_lossy(&name[..length]))
+    }
+
+    fn set(&self, report: &[u8]) -> bool {
+        set_feature(&self.file, report)
+    }
+
+    fn get(&self, report: &mut [u8]) -> bool {
+        let handle = HANDLE(self.file.as_raw_handle());
+        unsafe { HidD_GetFeature(handle, report.as_mut_ptr().cast::<c_void>(), report.len() as u32) != 0 }
+    }
 }
 
 /// Opens the screen of a connected SteelSeries keyboard that `keyboard` can draw on.
 pub fn open_screen() -> Option<File> {
-    device_paths()
-        .into_iter()
-        .filter(|path| keyboard::is_screen(path))
-        .filter_map(|path| Device::query(path, STEELSERIES))
-        .find(|device| device.feature == keyboard::REPORT)?
+    devices(steelseries::MAKER)
+        .find(|device| keyboard::is_screen(&device.path) && device.feature == keyboard::REPORT)?
         .open()
         .ok()
 }
@@ -69,15 +122,16 @@ pub fn set_feature(file: &File, report: &[u8]) -> bool {
 }
 
 impl HidTransport {
-    fn open(long: &Device, short: Option<&Device>) -> Option<Self> {
+    fn open(main: &Device, short: Option<&Device>) -> Option<Box<dyn Transport>> {
         // Windows runs the calls on one file handle one after another, so a waiting read would block
         // writes. Reading therefore uses handles of its own.
-        let output = long.open().ok()?;
+        let mut outputs = vec![(main.output, main.open().ok()?)];
+        outputs.extend(short.and_then(|short| Some((short.output, short.open().ok()?))));
         let (sender, reports) = channel();
         let listener = Listener::default();
-        let mut readers = vec![Reader::start(long, sender.clone(), listener.clone())?];
+        let mut readers = vec![Reader::start(main, sender.clone(), listener.clone())?];
         readers.extend(short.and_then(|short| Reader::start(short, sender, listener.clone())));
-        Some(Self { product: long.product, output, reports, readers, listener })
+        Some(Box::new(Self { product: main.product, outputs, reports, readers, listener }))
     }
 }
 
@@ -89,7 +143,13 @@ impl Transport for HidTransport {
     fn request(&self, report: &[u8], is_reply: &dyn Fn(&[u8]) -> bool, timeout: Duration) -> Option<Vec<u8>> {
         while self.reports.try_recv().is_ok() {} // forget late answers to earlier requests
 
-        (&self.output).write_all(report).ok()?;
+        // Windows only accepts whole reports, and Logitech's two kinds have their own length.
+        let same_length = self.outputs.iter().find(|(length, _)| *length == report.len());
+        let (length, output) = same_length.unwrap_or(&self.outputs[0]);
+        let mut whole = report.to_vec();
+        whole.resize(*length, 0);
+        (&*output).write_all(&whole).ok()?;
+
         let deadline = Instant::now() + timeout;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -152,6 +212,7 @@ impl Reader {
 struct Device {
     path: String,
     product: u16,
+    page: u16,
     input: usize,
     output: usize,
     feature: usize,
@@ -160,8 +221,7 @@ struct Device {
 impl Device {
     /// Returns None for devices of other makers.
     fn query(path: String, maker: u16) -> Option<Self> {
-        // Asking for no access works even for devices that another program holds.
-        let file = OpenOptions::new().access_mode(0).share_mode(SHARE_READ_WRITE).open(&path).ok()?;
+        let file = open_without_access(&path).ok()?;
         let handle = HANDLE(file.as_raw_handle());
         let mut attributes =
             HIDD_ATTRIBUTES { Size: size_of::<HIDD_ATTRIBUTES>() as u32, ..Default::default() };
@@ -183,6 +243,7 @@ impl Device {
         Some(Self {
             path,
             product: attributes.ProductID,
+            page: caps.UsagePage,
             input: caps.InputReportByteLength.into(),
             output: caps.OutputReportByteLength.into(),
             feature: caps.FeatureReportByteLength.into(),
@@ -198,6 +259,15 @@ impl Device {
         let end = self.path.to_ascii_lowercase().find("&col");
         &self.path[..end.unwrap_or(self.path.len())]
     }
+}
+
+/// This works even for devices that another program holds.
+fn open_without_access(path: &str) -> std::io::Result<File> {
+    OpenOptions::new().access_mode(0).share_mode(SHARE_READ_WRITE).open(path)
+}
+
+fn devices(maker: u16) -> impl Iterator<Item = Device> {
+    device_paths().into_iter().filter_map(move |path| Device::query(path, maker))
 }
 
 /// The paths of all connected HID devices.

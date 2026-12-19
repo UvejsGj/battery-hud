@@ -2,12 +2,11 @@
 
 use battery_hud::gamesense::{self, GameSense};
 use battery_hud::keyboard::{Keyboard, Screen};
-use battery_hud::logitech::{Kind, LogitechReader};
 use battery_hud::settings::Settings;
 use battery_hud::startup::Autostart;
 use battery_hud::tray::{self, Tray};
-use battery_hud::updater::{Event, Mouse, Options, Updater};
-use battery_hud::{airpods, bluetooth, display, hid, others, startup};
+use battery_hud::updater::{Event, Options, Updater};
+use battery_hud::{airpods, devices, display, others, startup};
 use std::error::Error;
 use std::io::ErrorKind;
 use std::sync::mpsc::channel;
@@ -53,22 +52,18 @@ fn run() -> Result<(), Box<dyn Error>> {
     };
     let mouse_used = {
         let events = events.clone();
-        move |product| _ = events.send(Event::Moved(product))
+        move |mouse| _ = events.send(Event::Moved(mouse))
     };
 
     let tray = Tray::new(refresh, mouse_used, Autostart::for_this_program()?)?;
 
-    let mut keyboard = LogitechReader::new(Kind::Keyboard, hid::open_all, others_may_have_changed);
-    let read_others = move || {
-        let keyboard = others::known(keyboard.read(), "KEYBOARD");
-        keyboard.into_iter().chain(bluetooth::headsets()).collect()
-    };
+    let read_others = devices::others(others_may_have_changed);
     let tell = events.clone();
     others::watch(read_others, mouse_poll, others_inbox, move |devices| _ = tell.send(Event::Others(devices)));
     let tell = events.clone();
     airpods::watch(settings.air_pods, move |pods| _ = tell.send(Event::Pods(pods)));
 
-    let mouse = LogitechReader::new(Kind::Mouse, hid::open_all, mouse_may_have_changed);
+    let mouse = devices::mice(mouse_may_have_changed);
     let gg = GameSense::new(|| gamesense::parse_address(&std::fs::read_to_string(gamesense::core_props_path())?));
     let screen = Screen::new(gg, Keyboard::default(), GG_RETRY);
     let (done, finished) = channel();

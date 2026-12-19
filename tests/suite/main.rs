@@ -5,10 +5,13 @@ mod gamesense;
 mod hidpp;
 mod keyboard;
 mod logitech;
+mod mice;
 mod motion;
 mod others;
+mod razer;
 mod settings;
 mod startup;
+mod steelseries;
 mod updater;
 
 use battery_hud::model::Level;

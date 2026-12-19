@@ -17,6 +17,33 @@ fn request_is_a_zero_padded_long_report() {
     assert_eq!(ASK.request(&[]).to_vec(), report("11 01 05 1B", 20));
 }
 
+#[test]
+fn older_battery_feature() {
+    assert_eq!(battery_status(&[70, 50, 0]), level(70));
+    assert_eq!(battery_status(&[70, 50, 1]), charging(70));
+    assert_eq!(battery_status(&[100, 0, 3]), level(100)); // full, on the cable
+    assert_eq!(battery_status(&[0, 0, 1]).percent, None); // many do not know it while charging
+}
+
+/// Both readers ask the same receiver, each about its own device.
+#[test]
+fn register_replies_about_another_device_are_ignored() {
+    let name = Register { device: 0xFF, number: 0xB5, part: Some(0x41) };
+    assert_eq!(name.request(), [0x10, 0xFF, 0x83, 0xB5, 0x41, 0, 0]);
+    assert_eq!(name.reply(&report("11 FF 83 B5 40 04 4D 37 30 35", 20)), None);
+    assert!(matches!(name.reply(&report("11 FF 83 B5 41 04 4B 38 30 30", 20)), Some(Reply::Ok(_))));
+    assert_eq!(name.reply(&report("10 FF 8F 83 B5 08", 7)), Some(Reply::Error(8)));
+}
+
+#[test]
+fn battery_registers() {
+    assert_eq!(battery_register(0x0D, &[85, 0, 0x30]), level(85));
+    assert_eq!(battery_register(0x0D, &[85, 0, 0x50]), charging(85));
+    assert_eq!(battery_register(0x07, &[7, 0, 0]), level(100));
+    assert_eq!(battery_register(0x07, &[3, 0x21, 0]), charging(20));
+    assert_eq!(battery_register(0x07, &[0, 0x21, 0]).percent, None);
+}
+
 /// The mouse and the keyboard are read at the same time, and every reader sees all replies.
 #[test]
 fn readers_do_not_take_each_others_replies() {

@@ -1,4 +1,4 @@
-//! Builds and parses Logitech HID++ 2.0 messages.
+//! Builds and parses Logitech HID++ messages, mostly of version 2.0.
 
 use crate::model::Level;
 
@@ -45,14 +45,52 @@ impl Call {
             return (a == self.feature && b == self.function_byte()).then_some(Reply::Error(code));
         }
 
-        (kind == self.feature && a == self.function_byte()).then(|| {
-            let mut payload = [0; 16];
-            for (to, from) in payload.iter_mut().zip(&report[4..]) {
-                *to = *from;
-            }
-            Reply::Ok(payload)
-        })
+        (kind == self.feature && a == self.function_byte()).then(|| Reply::Ok(payload(report)))
     }
+}
+
+/// The error of a device from before HID++ 2.0 when it is asked about a feature.
+pub const NO_FEATURES: u8 = 1;
+
+/// A numbered value of HID++ 1.0, in older devices and in receivers.
+#[derive(Clone, Copy, Debug)]
+pub struct Register {
+    pub device: u8,
+    pub number: u8,
+    /// Receivers keep what they know about each device in one long register. This selects the part to read.
+    pub part: Option<u8>,
+}
+
+impl Register {
+    fn command(self) -> u8 {
+        if self.part.is_some() { 0x83 } else { 0x81 }
+    }
+
+    pub fn request(self) -> [u8; SHORT_REPORT] {
+        [0x10, self.device, self.command(), self.number, self.part.unwrap_or(0), 0, 0]
+    }
+
+    /// Returns None when the report does not answer this request.
+    pub fn reply(self, report: &[u8]) -> Option<Reply> {
+        let &[_, device, kind, a, b, code, ..] = report else { return None };
+        if device != self.device {
+            return None;
+        }
+        if kind == 0x8F {
+            return (a == self.command() && b == self.number).then_some(Reply::Error(code));
+        }
+        let mine = kind == self.command() && a == self.number && self.part.is_none_or(|part| part == b);
+        mine.then(|| Reply::Ok(payload(report)))
+    }
+}
+
+/// What follows after the first four bytes.
+fn payload(report: &[u8]) -> [u8; 16] {
+    let mut payload = [0; 16];
+    for (to, from) in payload.iter_mut().zip(&report[4..]) {
+        *to = *from;
+    }
+    payload
 }
 
 /// True for a report nobody asked for that says the battery changed, or that the mouse came or went.
@@ -77,6 +115,26 @@ pub fn unified_battery(payload: &[u8]) -> Level {
         (percent, _) => Some(percent),
     };
     Level { percent, charging: matches!(payload[2], 1 | 2 | 4) }
+}
+
+/// Feature 0x1000, function 0. Many devices do not know their level while they charge.
+pub fn battery_status(payload: &[u8]) -> Level {
+    Level { percent: Some(payload[0]).filter(|p| *p != 0), charging: matches!(payload[2], 1 | 2 | 4) }
+}
+
+/// Register 0D has a percentage, 07 only a rough level.
+pub fn battery_register(number: u8, value: &[u8]) -> Level {
+    if number == 0x0D {
+        return Level { percent: Some(value[0]), charging: value[2] & 0xF0 == 0x50 };
+    }
+    let percent = match value[0] {
+        7 => Some(100),
+        5 => Some(60),
+        3 => Some(20),
+        1 => Some(5),
+        _ => None,
+    };
+    Level { percent, charging: value[1] & 0x21 == 0x21 }
 }
 
 /// Feature 0x1001, function 0.

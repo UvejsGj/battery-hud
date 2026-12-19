@@ -1,5 +1,5 @@
 use crate::{charging, level};
-use battery_hud::model::{Level, DeviceStatus, PodsStatus};
+use battery_hud::model::{DeviceId, DeviceStatus, Level, PodsStatus};
 use battery_hud::updater::{Display, Event, Mouse, Options, Updater};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 struct FakeMouse(Arc<Mutex<(Level, usize)>>);
 
 /// The other mouse, with 55%.
-const OTHER: u16 = 0xC54D;
+const OTHER: DeviceId = DeviceId::Usb { maker: 0x046D, product: 0xC54D };
 
 impl FakeMouse {
     fn set(&self, level: Level) { self.0.lock().unwrap().0 = level; }
@@ -16,11 +16,11 @@ impl FakeMouse {
 }
 
 impl Mouse for FakeMouse {
-    fn moved(&mut self, product: u16) -> bool {
-        if product == OTHER {
+    fn moved(&mut self, mouse: DeviceId) -> bool {
+        if mouse == OTHER {
             self.set(level(55));
         }
-        product == OTHER
+        mouse == OTHER
     }
 
     fn read(&mut self) -> DeviceStatus {
@@ -124,7 +124,7 @@ fn another_mouse_is_shown_as_soon_as_it_moves() {
     let (_, screen, mut updater) = setup(5);
     let start = Instant::now();
     updater.tick(start);
-    assert!(!updater.handle([Event::Moved(0xC547)], start)); // the one already shown
+    assert!(!updater.handle([Event::Moved(DeviceId::Bluetooth(1))], start)); // the one already shown
     assert!(updater.handle([Event::Moved(OTHER)], start));
     assert_eq!(screen.shown().iter().map(|l| l[0].as_str()).collect::<Vec<_>>(), ["MOUSE 82%", "MOUSE 55%"]);
 }

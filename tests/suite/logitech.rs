@@ -1,8 +1,8 @@
-use crate::{charging, level};
+use crate::{charging, hex, level};
 use battery_hud::hidpp::{self, Reply};
-use battery_hud::model::{Level, DeviceStatus};
-use battery_hud::logitech::{Kind, LogitechReader, OnReport, Transport};
-use battery_hud::updater::Mouse;
+use battery_hud::logitech::{LogitechReader, OnReport, Transport};
+use battery_hud::mice::{Moved, Source};
+use battery_hud::model::{DeviceId, DeviceStatus, Kind, Level};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -73,6 +73,10 @@ impl World {
 /// Each fake receiver is another model.
 fn product(index: usize) -> u16 {
     0xC500 + index as u16
+}
+
+fn used(index: usize) -> DeviceId {
+    DeviceId::Usb { maker: 0x046D, product: product(index) }
 }
 
 fn setup(scripts: &[Script]) -> (Arc<World>, LogitechReader) {
@@ -192,6 +196,55 @@ fn falls_back_to_the_voltage_feature() {
     assert_eq!(mouse.read().level, level(50));
 }
 
+/// Office mice and keyboards from before about 2020.
+#[test]
+fn falls_back_to_the_older_battery_feature() {
+    let (_, mut mouse) = setup(&[|r| match r {
+        _ if r[1] != 1 => absent(r),
+        _ if is_lookup(r, 0x1000) => ok(r, &[4]),
+        _ if r[2] == 0 => ok(r, &[0]),
+        _ if is_call(r, 4, 0) => ok(r, &[70, 50, 0]),
+        _ => absent(r),
+    }]);
+    assert_eq!(mouse.read().level, level(70));
+}
+
+/// Devices from before HID++ 2.0 know no features. They have numbered registers, read with short reports, and
+/// the receiver knows their kind (payload byte 7) and name.
+fn old_device(r: &[u8], kind: u8, has_percentage: bool) -> Option<Vec<u8>> {
+    let error = |code| Some(vec![0x10, r[1], 0x8F, r[2], r[3], code, 0]);
+    match *r {
+        [0x10, 1, 0x81, 0x0D, ..] if has_percentage => Some(vec![0x10, 1, 0x81, 0x0D, 90, 0, 0x30]),
+        [0x10, 1, 0x81, 0x07, ..] => Some(vec![0x10, 1, 0x81, 0x07, 5, 0, 0]),
+        [0x10, 1, 0x81, ..] => error(2),
+        [0x10, 0xFF, 0x83, 0xB5, 0x20, ..] => Some(hex(&format!("11 FF 83 B5 20 09 08 10 1A 04 00 {kind:02X} 00 00 00 00 00 00 00 00"))),
+        [0x10, 0xFF, 0x83, 0xB5, 0x40, ..] => Some(hex("11 FF 83 B5 40 04 4D 37 30 35 00 00 00 00 00 00 00 00 00 00")),
+        [0x11, 1, ..] => error(1), // "I do not know this command"
+        _ => absent(r),
+    }
+}
+
+#[test]
+fn old_mouse_is_read_through_its_registers() {
+    let (_, mut mouse) = setup(&[|r| old_device(r, 2, true)]);
+    assert_eq!(mouse.read(), status(level(90), Some("M705")));
+    assert_eq!(mouse.read(), status(level(90), Some("M705")));
+}
+
+#[test]
+fn old_mouse_with_only_a_rough_level_works_too() {
+    let (_, mut mouse) = setup(&[|r| old_device(r, 2, false)]);
+    assert_eq!(mouse.read(), status(level(60), Some("M705")));
+}
+
+#[test]
+fn old_keyboard_is_not_a_mouse() {
+    let (_, mut mouse) = setup(&[|r| old_device(r, 1, true)]);
+    assert_eq!(mouse.read(), status(Level::UNKNOWN, None));
+    let (_, mut keyboard) = setup_for(Kind::Keyboard, &[|r| old_device(r, 1, true)]);
+    assert_eq!(keyboard.read(), status(level(90), Some("M705")));
+}
+
 #[test]
 fn no_receiver_means_unknown() {
     let (_, mut mouse) = setup(&[]);
@@ -288,16 +341,65 @@ fn mouse_is_never_shown_as_a_keyboard() {
     assert_eq!(keyboard.read(), status(Level::UNKNOWN, None));
 }
 
+/// A mouse that says what it is. Function 2 of its battery feature answers with zeros, as a keyboard does.
+fn typed_mouse(r: &[u8]) -> Option<Vec<u8>> {
+    match r {
+        _ if r[1] != 1 => absent(r),
+        _ if is_lookup(r, 0x1004) => ok(r, &[5]),
+        _ if is_lookup(r, 0x0005) => ok(r, &[3]),
+        _ if is_call(r, 3, 2) => ok(r, &[3]),
+        _ if is_call(r, 3, 1) => ok(r, b"G502 X PLUS"),
+        _ if is_call(r, 5, 1) => ok(r, &[82, 4, 0, 0]),
+        _ => ok(r, &[0]),
+    }
+}
+
+/// A device that has just woken up: its answers come once more, after the next question.
+struct AnswersTwice(Mutex<Option<Vec<u8>>>);
+
+impl Transport for AnswersTwice {
+    fn product(&self) -> u16 {
+        product(0)
+    }
+
+    fn request(&self, report: &[u8], is_reply: &dyn Fn(&[u8]) -> bool, _: Duration) -> Option<Vec<u8>> {
+        let answer = typed_mouse(report);
+        let late = std::mem::replace(&mut *self.0.lock().unwrap(), answer.clone());
+        late.into_iter().chain(answer).find(|report| is_reply(report))
+    }
+
+    fn listen(&self, _: OnReport) {}
+}
+
+#[test]
+fn late_answers_are_not_taken_for_the_next_one() {
+    let open = || vec![Box::new(AnswersTwice(Mutex::default())) as Box<dyn Transport>];
+    assert_eq!(LogitechReader::new(Kind::Keyboard, open, || {}).read(), status(Level::UNKNOWN, None));
+    assert_eq!(LogitechReader::new(Kind::Mouse, open, || {}).read(), status(level(82), G502));
+}
+
+/// When another program asks at the same moment, its answer can look exactly like ours.
+#[test]
+fn answer_to_another_program_does_not_make_a_mouse_a_keyboard() {
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    let (_, mut keyboard) = setup_for(Kind::Keyboard, &[|r| {
+        let mixed_up = is_lookup(r, 0x0005) && ASKED.fetch_add(1, SeqCst) == 0;
+        if mixed_up { ok(r, &[5]) } else { typed_mouse(r) }
+    }]);
+    assert_eq!(keyboard.read(), status(Level::UNKNOWN, None));
+    assert!(ASKED.load(SeqCst) > 0);
+}
+
 #[test]
 fn the_mouse_that_moves_is_shown() {
     let (world, mut mouse) = setup(&[g502, superlight]);
     assert_eq!(mouse.read(), status(level(82), G502));
 
-    assert!(mouse.moved(product(1)));
+    assert_eq!(mouse.moved(used(1)), Moved::Changed);
     assert_eq!(mouse.read(), status(level(55), SUPERLIGHT));
     assert_eq!(world.open_now(), 1);
 
-    assert!(mouse.moved(product(0)));
+    assert_eq!(mouse.moved(used(0)), Moved::Changed);
     assert_eq!(mouse.read(), status(level(82), G502));
 }
 
@@ -306,18 +408,18 @@ fn moving_the_shown_mouse_asks_nothing() {
     let (world, mut mouse) = setup(&[g502, superlight]);
     mouse.read();
     world.requests.lock().unwrap().clear();
-    assert!(!mouse.moved(product(0)));
+    assert_eq!(mouse.moved(used(0)), Moved::Same);
     assert_eq!(world.requests.lock().unwrap().len(), 0);
 }
 
-/// Such as a cheap wired mouse. It must not be asked again every time it moves.
 #[test]
-fn moving_a_mouse_without_battery_keeps_the_shown_one() {
+fn mice_without_battery_and_of_other_makers_are_left_to_others() {
     let (world, mut mouse) = setup(&[g502, absent]);
     mouse.read();
-    assert!(!mouse.moved(product(1)));
+    assert_eq!(mouse.moved(used(1)), Moved::Unknown);
     world.requests.lock().unwrap().clear();
-    assert!(!mouse.moved(product(1)));
+    assert_eq!(mouse.moved(DeviceId::Usb { maker: 0x1532, product: product(1) }), Moved::Unknown);
+    assert_eq!(mouse.moved(DeviceId::Bluetooth(0xF1A2B3C4D5E6)), Moved::Unknown);
     assert_eq!(world.requests.lock().unwrap().len(), 0);
     assert_eq!(mouse.read(), status(level(82), G502));
 }
@@ -325,12 +427,12 @@ fn moving_a_mouse_without_battery_keeps_the_shown_one() {
 #[test]
 fn mouse_that_is_switched_off_and_on_again_is_shown_when_it_moves() {
     let (world, mut mouse) = setup(&[g502, superlight]);
-    mouse.moved(product(1));
+    mouse.moved(used(1));
     mouse.read();
     world.connect(&[g502, absent]);
     assert_eq!(mouse.read(), status(level(82), G502));
     world.connect(&[g502, superlight]);
-    assert!(mouse.moved(product(1)));
+    assert_eq!(mouse.moved(used(1)), Moved::Changed);
     assert_eq!(mouse.read(), status(level(55), SUPERLIGHT));
 }
 
@@ -341,7 +443,7 @@ fn sleeping_mouse_is_found_as_soon_as_it_moves() {
     world.connect(&[absent]);
     mouse.read();
     world.connect(&[g502]);
-    assert!(mouse.moved(product(0)));
+    assert_eq!(mouse.moved(used(0)), Moved::Changed);
     assert_eq!(mouse.read(), status(level(82), G502));
 }
 
@@ -349,7 +451,7 @@ fn sleeping_mouse_is_found_as_soon_as_it_moves() {
 #[test]
 fn last_used_mouse_comes_first() {
     let (world, mut mouse) = setup(&[g502, superlight]);
-    mouse.moved(product(1));
+    mouse.moved(used(1));
     mouse.read();
     world.connect(&[absent, absent]);
     assert_eq!(mouse.read(), status(Level::UNKNOWN, SUPERLIGHT));
@@ -361,7 +463,7 @@ fn last_used_mouse_comes_first() {
 fn name_of_the_other_mouse_is_not_kept_when_the_new_one_is_slow() {
     let (_, mut mouse) = setup(&[g502, |r| if is_lookup(r, 0x0005) { None } else { superlight(r) }]);
     mouse.read();
-    mouse.moved(product(1));
+    mouse.moved(used(1));
     assert_eq!(mouse.read(), status(level(55), None));
 }
 

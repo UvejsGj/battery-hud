@@ -1,13 +1,13 @@
 use crate::display;
-use crate::model::{DeviceStatus, PodsStatus};
+use crate::model::{DeviceId, DeviceStatus, PodsStatus};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 pub trait Mouse {
     fn read(&mut self) -> DeviceStatus;
 
-    /// Someone uses the mouse with this product number. Returns true when it is now the one to show.
-    fn moved(&mut self, product: u16) -> bool;
+    /// Someone uses this mouse. Returns true when another one is shown because of that.
+    fn moved(&mut self, mouse: DeviceId) -> bool;
 }
 
 pub trait Display {
@@ -21,8 +21,8 @@ pub trait Display {
 pub enum Event {
     /// The mouse may have changed: its battery, its cable, or the user asked for a refresh.
     Mouse,
-    /// The mouse with this product number is being used.
-    Moved(u16),
+    /// This mouse is being used.
+    Moved(DeviceId),
     /// All devices besides the mouse and the AirPods.
     Others(Vec<DeviceStatus>),
     Pods(PodsStatus),
@@ -117,7 +117,7 @@ impl<M: Mouse, D: Display> Updater<M, D> {
         for event in events {
             match event {
                 Event::Mouse => mouse_changed = true,
-                Event::Moved(product) => mouse_changed |= self.mouse.moved(product),
+                Event::Moved(mouse) => mouse_changed |= self.mouse.moved(mouse),
                 Event::Others(devices) => self.others = devices,
                 Event::Pods(pods) => self.pods = Some(pods),
                 Event::Quit => {} // run() stops before it gets here

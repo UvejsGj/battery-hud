@@ -1,5 +1,6 @@
 //! The icon near the clock, with its tooltip and menu.
 
+use crate::model::DeviceId;
 use crate::motion;
 use crate::startup::Autostart;
 use std::sync::{Mutex, OnceLock};
@@ -22,7 +23,7 @@ const AUTOSTART: usize = 3;
 /// The window procedure is a plain function, so what it needs is kept here.
 struct State {
     on_refresh: Box<dyn Fn() + Send + Sync>,
-    on_mouse_used: Box<dyn Fn(u16) + Send + Sync>,
+    on_mouse_used: Box<dyn Fn(DeviceId) + Send + Sync>,
     autostart: Autostart,
     tooltip: Mutex<String>,
     icon: isize,
@@ -39,10 +40,10 @@ unsafe impl Send for Tray {}
 
 impl Tray {
     /// `on_refresh` is called for the Refresh menu item and whenever a device is plugged in or removed.
-    /// `on_mouse_used` gets the product number of the Logitech mouse in use, about once a second.
+    /// `on_mouse_used` gets the mouse in use, about once a second.
     pub fn new(
         on_refresh: impl Fn() + Send + Sync + 'static,
-        on_mouse_used: impl Fn(u16) + Send + Sync + 'static,
+        on_mouse_used: impl Fn(DeviceId) + Send + Sync + 'static,
         autostart: Autostart,
     ) -> Result<Self> {
         unsafe {
@@ -119,8 +120,8 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM
                 return LRESULT(1);
             }
             WM_INPUT => {
-                if let Some(product) = motion::used_mouse(window, l) {
-                    (state.on_mouse_used)(product);
+                if let Some(mouse) = motion::used_mouse(window, l) {
+                    (state.on_mouse_used)(mouse);
                 }
                 return DefWindowProcW(window, message, w, l); // frees the input data
             }

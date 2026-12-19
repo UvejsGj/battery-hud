@@ -1,9 +1,9 @@
 //! Prints the battery of every device except AirPods. Usage: battery-probe [number of reads]
 
-use battery_hud::logitech::{Kind, LogitechReader};
-use battery_hud::model::DeviceStatus;
-use battery_hud::updater::Mouse;
-use battery_hud::{bluetooth, display, hid};
+use battery_hud::logitech::LogitechReader;
+use battery_hud::mice::Source;
+use battery_hud::model::{DeviceStatus, Kind};
+use battery_hud::{bluetooth, display, hid, razer, steelseries};
 use std::time::{Duration, Instant};
 
 fn main() {
@@ -21,6 +21,7 @@ fn main() {
             (index, kind, LogitechReader::new(kind, open, tell))
         })
         .collect();
+    let mut razer = [Kind::Mouse, Kind::Keyboard].map(razer::Reader::connected);
 
     for read in 0..reads {
         if read > 0 {
@@ -32,12 +33,16 @@ fn main() {
             let took = start.elapsed().as_millis();
             println!("{:>6.1} s  #{} {kind:?}: {}  ({took} ms)", seconds(), *index + 1, describe(&status));
         }
-        let headsets = bluetooth::headsets();
-        if headsets.is_empty() {
-            println!("{:>6.1} s  Bluetooth headsets: none that tell Windows their battery", seconds());
-        }
-        for headset in headsets {
-            println!("{:>6.1} s  Bluetooth headset: {}", seconds(), describe(&headset));
+        let mut steelseries = steelseries::mice(&steelseries::open);
+        steelseries.extend(steelseries::headsets(&steelseries::open));
+        let razer = razer.iter_mut().flat_map(razer::Reader::find).collect();
+        for (source, found) in [("SteelSeries", steelseries), ("Razer", razer), ("Bluetooth", bluetooth::connected())] {
+            if found.is_empty() {
+                println!("{:>6.1} s  {source}: nothing with a battery is awake", seconds());
+            }
+            for device in found {
+                println!("{:>6.1} s  {source} {:?}: {}", seconds(), device.kind, describe(&device.status));
+            }
         }
     }
 }

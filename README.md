@@ -1,38 +1,53 @@
 # Battery HUD
 
-Shows the battery of your Logitech mouse and other wireless devices on the screen of your SteelSeries keyboard.
+A small Windows app that shows the battery of your Logitech mouse and other wireless devices on the screen of
+your SteelSeries keyboard.
 
 <p>
   <img src="assets/screen-g502.jpg" width="49%" alt="Keyboard screen showing G502 X PLUS 84%">
   <img src="assets/screen-superlight.jpg" width="49%" alt="Keyboard screen showing PRO X 2 55%">
 </p>
 
-The screen follows the mouse you are using. With more devices it shows two at a time and changes every five
-seconds, then starts over. With AirPods it looks like this:
+- If you have several mice, the screen follows the one you are using.
+- Plugging in the mouse's charging cable shows up right away.
+- It works with or without SteelSeries GG running. G HUB is not needed either.
+- It uses about 16 MB of memory.
+
+With more than two devices, the screen shows two at a time and changes every five seconds. For example:
 
 ```
-G502 X PLUS 82%
-L70 R80 C100
+G502 X PLUS 82%+     five seconds later     L70 R80 C100
+G915 TKL 60%
 ```
 
-`+` after a number means charging, `--` means unknown. Devices that are not connected are left out.
+`+` means charging, which Windows does not tell for Bluetooth headsets. The second screen shows AirPods: left,
+right and case. `--` means unknown, and devices that are not connected are left out.
 
-**This is a beta.** So far it has been tested on one PC, with a G502 X Plus, a Pro X Superlight 2 (which calls
-itself `PRO X 2`) and a wired SteelSeries Apex 5.
-These are experimental, because they have not been tested with real devices yet:
+**This is a beta**, and so far it has only been tested on one PC. If you try it with something else, please
+[say whether it works](https://github.com/UvejsGj/battery-hud/issues).
 
-- AirPods. Left and right may be swapped.
-- Logitech wireless keyboards.
-- Bluetooth headsets that tell Windows their battery level. Windows shows it in its Bluetooth settings.
+## What works
+
+| Device | Status |
+|---|---|
+| Logitech wireless mice | Works. Tested with a G502 X Plus and a Pro X Superlight 2, which calls itself `PRO X 2`. |
+| Logitech wireless keyboards | Experimental, not tested on a real one yet |
+| Bluetooth headsets | Experimental, not tested on a real one yet. Only if Windows shows their battery in its Bluetooth settings. |
+| AirPods | Experimental, not tested on real ones yet. Left and right may be swapped. |
+| SteelSeries wireless devices | Not supported yet |
+
+| Keyboard with a screen | With GG running | Without GG |
+|---|---|---|
+| Apex 5 | Works | Works |
+| Original Apex 7, Apex 7 TKL, Apex Pro and Apex Pro TKL | Should work, not tested | Should work, not tested |
+| Later versions of these | Should work, not tested | Not supported yet |
 
 ## What you need
 
-- Windows 11, or Windows 10 version 2004 or later
-- A SteelSeries keyboard with a screen. With SteelSeries GG running, every model that GG can show text on should
-  work. Without GG, the app draws on the screen itself. That works on the Apex 5, and should work on the original
-  Apex 7, Apex 7 TKL, Apex Pro and Apex Pro TKL, which have not been tested. Later versions of them need GG.
-- A wireless Logitech gaming mouse that reports its battery over HID++ 2.0, as recent Lightspeed mice do.
-  G HUB is not needed.
+- Windows 11, or Windows 10 version 2004 or later (only tested on Windows 11)
+- A SteelSeries keyboard with a screen, see above
+- At least one of the devices above. Logitech devices have to report their battery over HID++ 2.0, as recent
+  Lightspeed mice do.
 - For AirPods and other Bluetooth headsets: Bluetooth switched on
 
 ## Install
@@ -42,6 +57,9 @@ These are experimental, because they have not been tested with real devices yet:
    **More info** then shows **Run anyway**.
 3. Look for the green battery icon near the clock, possibly behind the `^` arrow.
 
+To update, choose **Exit** in the old version first. If **Start with Windows** was on, turn it on again in the
+new one.
+
 Right-click the icon for **Refresh**, **Start with Windows** and **Exit**. Hover over it to see the levels, and
 whether the keyboard screen can be reached.
 
@@ -49,11 +67,12 @@ To remove the app, switch off **Start with Windows**, choose **Exit** and delete
 
 ## When it updates
 
-Changes are shown as the mouse, Windows or the AirPods report them. Timers cover anything that was not
-reported.
+Changes are shown as soon as the mouse, Windows or the AirPods report them. The mouse, keyboard
+and headsets are also read again about every 30 seconds, in case something was not reported.
 
-The app does not use the internet. It only talks to your devices and to SteelSeries GG on the same PC, checks about
-once a second which mouse is being used, and listens for the Bluetooth signals that AirPods send out. It never connects to the AirPods.
+The app does not use the internet. It only talks to your devices and to SteelSeries GG on the same PC, checks
+about once a second which mouse is being used, and listens for the Bluetooth signals that AirPods send out. It
+never connects to the AirPods.
 
 ## Settings
 
@@ -82,7 +101,7 @@ Good to know:
 - If you have several Logitech mice, the one you are using is shown. Two mice on receivers of the same model
   cannot be told apart.
 - The app leaves the screen to SteelSeries GG while GG runs. When GG is closed or started, it can take up to about
-  ten seconds until the right one draws.
+  ten seconds until the battery is back on the screen.
 - Long names are shortened to 11 characters so that the percentage always fits.
 
 ## Build it yourself

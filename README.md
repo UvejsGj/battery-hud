@@ -2,6 +2,13 @@
 
 Shows the battery of your Logitech mouse, and of your AirPods, on the screen of your SteelSeries keyboard.
 
+<p>
+  <img src="assets/screen-g502.jpg" width="49%" alt="Keyboard screen showing G502 X PLUS 84%">
+  <img src="assets/screen-superlight.jpg" width="49%" alt="Keyboard screen showing PRO X 2 55%">
+</p>
+
+The screen follows the mouse you are using. With AirPods it looks like this:
+
 ```
 G502 X PLUS 82%
 L70 R80 C100

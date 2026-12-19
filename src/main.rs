@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"] // no console window
 
 use battery_hud::gamesense::{self, GameSense};
+use battery_hud::keyboard::{Keyboard, Screen};
 use battery_hud::logitech::{Kind, LogitechReader};
 use battery_hud::settings::Settings;
 use battery_hud::startup::Autostart;
@@ -11,6 +12,9 @@ use std::error::Error;
 use std::io::ErrorKind;
 use std::sync::mpsc::channel;
 use std::time::Duration;
+
+/// How often the app looks whether GG is running again.
+const GG_RETRY: Duration = Duration::from_secs(10);
 
 fn main() {
     if let Err(error) = run() {
@@ -61,15 +65,22 @@ fn run() -> Result<(), Box<dyn Error>> {
     };
     let tell = events.clone();
     others::watch(read_others, mouse_poll, others_inbox, move |devices| _ = tell.send(Event::Others(devices)));
-    airpods::watch(settings.air_pods, move |pods| _ = events.send(Event::Pods(pods)));
+    let tell = events.clone();
+    airpods::watch(settings.air_pods, move |pods| _ = tell.send(Event::Pods(pods)));
 
     let mouse = LogitechReader::new(Kind::Mouse, hid::open_all, mouse_may_have_changed);
-    let screen = GameSense::new(|| gamesense::parse_address(&std::fs::read_to_string(gamesense::core_props_path())?));
+    let gg = GameSense::new(|| gamesense::parse_address(&std::fs::read_to_string(gamesense::core_props_path())?));
+    let screen = Screen::new(gg, Keyboard::default(), GG_RETRY);
+    let (done, finished) = channel();
     std::thread::spawn(move || {
-        Updater::new(mouse, screen, options).run(inbox, |devices, gg_answers| tray.set_tooltip(display::tooltip(devices, gg_answers)))
+        Updater::new(mouse, screen, options)
+            .run(inbox, |devices, reached| tray.set_tooltip(display::tooltip(devices, reached)));
+        _ = done.send(());
     });
 
     tray.run();
+    _ = events.send(Event::Quit);
+    _ = finished.recv_timeout(Duration::from_secs(3)); // the time it needs to clear the screen
     Ok(())
 }
 

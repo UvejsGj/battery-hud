@@ -212,6 +212,16 @@ fn running_updater_reacts_without_waiting_for_the_timer() {
     assert_eq!(screen.count(), 2);
 }
 
+/// The screen is dropped then, which is when it gets cleared.
+#[test]
+fn quitting_ends_the_updater() {
+    let (_, _, updater) = setup(3600);
+    let (sender, events) = mpsc::channel();
+    let running = std::thread::spawn(move || updater.run(events, |_, _| {}));
+    sender.send(Event::Quit).unwrap();
+    running.join().unwrap(); // although the sender is still there
+}
+
 /// GG forgets the app after a minute of silence, so a steady stream of signals must not hold back the timer.
 #[test]
 fn timer_still_runs_while_unchanged_signals_keep_coming() {

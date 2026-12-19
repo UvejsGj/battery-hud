@@ -48,10 +48,10 @@ pub fn page(entries: &[String], number: usize) -> [String; 2] {
 }
 
 /// The text for the tray icon.
-pub fn tooltip(entries: &[String], gg_answers: bool) -> String {
+pub fn tooltip(entries: &[String], reached: bool) -> String {
     let mut text = entries.join("\n");
-    if !gg_answers {
-        text += "\nSteelSeries GG is not answering";
+    if !reached {
+        text += "\nCannot reach the keyboard screen";
     }
     text
 }

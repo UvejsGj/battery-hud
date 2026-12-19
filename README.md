@@ -28,7 +28,9 @@ These are experimental, because they have not been tested with real devices yet:
 ## What you need
 
 - Windows 11, or Windows 10 version 2004 or later
-- A SteelSeries keyboard with a screen, and SteelSeries GG running
+- A SteelSeries keyboard with a screen. With SteelSeries GG running, every model that GG can show text on should
+  work. Without GG, the app draws on the screen itself. That works on the Apex 5, and should work on the original
+  Apex 7, Apex 7 TKL, Apex Pro and Apex Pro TKL, which have not been tested. Later versions of them need GG.
 - A wireless Logitech gaming mouse that reports its battery over HID++ 2.0, as recent Lightspeed mice do.
   G HUB is not needed.
 - For AirPods and other Bluetooth headsets: Bluetooth switched on
@@ -41,7 +43,7 @@ These are experimental, because they have not been tested with real devices yet:
 3. Look for the green battery icon near the clock, possibly behind the `^` arrow.
 
 Right-click the icon for **Refresh**, **Start with Windows** and **Exit**. Hover over it to see the levels, and
-whether SteelSeries GG is answering.
+whether the keyboard screen can be reached.
 
 To remove the app, switch off **Start with Windows**, choose **Exit** and delete the folder.
 
@@ -50,7 +52,7 @@ To remove the app, switch off **Start with Windows**, choose **Exit** and delete
 Changes are shown as the mouse, Windows or the AirPods report them. Timers cover anything that was not
 reported.
 
-The app does not use the internet. It only talks to the mouse and to SteelSeries GG on the same PC, checks about
+The app does not use the internet. It only talks to your devices and to SteelSeries GG on the same PC, checks about
 once a second which mouse is being used, and listens for the Bluetooth signals that AirPods send out. It never connects to the AirPods.
 
 ## Settings
@@ -79,6 +81,8 @@ Good to know:
 
 - If you have several Logitech mice, the one you are using is shown. Two mice on receivers of the same model
   cannot be told apart.
+- The app leaves the screen to SteelSeries GG while GG runs. When GG is closed or started, it can take up to about
+  ten seconds until the right one draws.
 - Long names are shortened to 11 characters so that the percentage always fits.
 
 ## Build it yourself
@@ -96,7 +100,8 @@ linker: move the project, or set `CARGO_TARGET_DIR` to a short path.
 ## Credits and license
 
 The layout of the AirPods signal was worked out by the [OpenPods](https://github.com/adolfintel/OpenPods) and
-[AirPodsDesktop](https://github.com/SpriteOvO/AirPodsDesktop) projects.
+[AirPodsDesktop](https://github.com/SpriteOvO/AirPodsDesktop) projects. How to draw on the keyboard without
+SteelSeries GG was worked out by the [apex-tux](https://github.com/not-jan/apex-tux) project.
 
 MIT license, see [LICENSE.txt](LICENSE.txt). Included libraries are listed in [THIRD-PARTY.txt](THIRD-PARTY.txt).
 

@@ -80,8 +80,8 @@ fn pages_show_two_devices_and_start_over() {
 }
 
 #[test]
-fn tooltip_shows_all_devices_and_whether_gg_answers() {
+fn tooltip_shows_all_devices_and_whether_the_screen_is_reached() {
     let devices = ["G502 X PLUS 86%", "G915 TKL 60%", "L70 R80 C100"].map(String::from);
     assert_eq!(tooltip(&devices, true), "G502 X PLUS 86%\nG915 TKL 60%\nL70 R80 C100");
-    assert_eq!(tooltip(&devices[..1], false), "G502 X PLUS 86%\nSteelSeries GG is not answering");
+    assert_eq!(tooltip(&devices[..1], false), "G502 X PLUS 86%\nCannot reach the keyboard screen");
 }

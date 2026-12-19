@@ -3,6 +3,7 @@ mod bluetooth;
 mod display;
 mod gamesense;
 mod hidpp;
+mod keyboard;
 mod logitech;
 mod motion;
 mod others;

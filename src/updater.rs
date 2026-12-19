@@ -13,6 +13,9 @@ pub trait Mouse {
 pub trait Display {
     /// Returns false when the screen could not be reached.
     fn show(&mut self, lines: &[String; 2]) -> bool;
+
+    /// Another display takes over the screen.
+    fn release(&mut self) {}
 }
 
 pub enum Event {
@@ -23,6 +26,7 @@ pub enum Event {
     /// All devices besides the mouse and the AirPods.
     Others(Vec<DeviceStatus>),
     Pods(PodsStatus),
+    Quit,
 }
 
 pub struct Options {
@@ -68,7 +72,7 @@ impl<M: Mouse, D: Display> Updater<M, D> {
         }
     }
 
-    /// Runs until every sender of events is gone. Each time something is sent, `on_shown` gets the lines of
+    /// Runs until `Quit`, or until every sender of events is gone. Each time something is sent, `on_shown` gets the lines of
     /// all devices, and whether the screen was reached.
     pub fn run(mut self, events: Receiver<Event>, on_shown: impl Fn(&[String], bool)) {
         loop {
@@ -76,7 +80,13 @@ impl<M: Mouse, D: Display> Updater<M, D> {
             let pushed = match self.due.checked_duration_since(Instant::now()).filter(|wait| !wait.is_zero()) {
                 None => self.tick(Instant::now()),
                 Some(wait) => match events.recv_timeout(wait) {
-                    Ok(first) => self.handle(std::iter::once(first).chain(events.try_iter()), Instant::now()),
+                    Ok(first) => {
+                        let events: Vec<Event> = std::iter::once(first).chain(events.try_iter()).collect();
+                        if events.iter().any(|event| matches!(event, Event::Quit)) {
+                            return;
+                        }
+                        self.handle(events, Instant::now())
+                    }
                     Err(RecvTimeoutError::Timeout) => false,
                     Err(RecvTimeoutError::Disconnected) => return,
                 },
@@ -110,6 +120,7 @@ impl<M: Mouse, D: Display> Updater<M, D> {
                 Event::Moved(product) => mouse_changed |= self.mouse.moved(product),
                 Event::Others(devices) => self.others = devices,
                 Event::Pods(pods) => self.pods = Some(pods),
+                Event::Quit => {} // run() stops before it gets here
             }
         }
 
@@ -147,7 +158,7 @@ impl<M: Mouse, D: Display> Updater<M, D> {
 
     fn push(&mut self, now: Instant) {
         let lines = self.lines(now);
-        self.reached = self.display.show(&lines); // if GG is away, the next tick tries again
+        self.reached = self.display.show(&lines); // if that failed, the next tick tries again
         self.shown = Some(lines);
         self.due = (now + self.options.push_every).min(self.page_since + self.options.page_time);
     }

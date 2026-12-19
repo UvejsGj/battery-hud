@@ -1,7 +1,9 @@
-//! Talks to Logitech receivers and wired mice through the Windows HID files.
+//! Talks to Logitech receivers, wired mice and the keyboard screen through the Windows HID files.
 
 use crate::hidpp::{LONG_REPORT, SHORT_REPORT};
+use crate::keyboard;
 use crate::logitech::{OnReport, Transport};
+use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
@@ -18,6 +20,7 @@ use windows::Win32::System::IO::CancelIoEx;
 use windows::core::PCWSTR;
 
 const LOGITECH: u16 = 0x046D;
+const STEELSERIES: u16 = 0x1038;
 const SHARE_READ_WRITE: u32 = 3;
 
 type Listener = Arc<Mutex<Option<OnReport>>>;
@@ -35,7 +38,8 @@ struct HidTransport {
 
 /// Opens every connected Logitech HID++ interface that can be opened.
 pub fn open_all() -> Vec<Box<dyn Transport>> {
-    let devices: Vec<Device> = device_paths().into_iter().filter_map(Device::query).collect();
+    let devices: Vec<Device> = 
+        device_paths().into_iter().filter_map(|path| Device::query(path, LOGITECH)).collect();
     let is = |device: &Device, length| device.input == length && device.output == length;
     devices
         .iter()
@@ -46,6 +50,22 @@ pub fn open_all() -> Vec<Box<dyn Transport>> {
         })
         .map(|transport| Box::new(transport) as Box<dyn Transport>)
         .collect()
+}
+
+/// Opens the screen of a connected SteelSeries keyboard that `keyboard` can draw on.
+pub fn open_screen() -> Option<File> {
+    device_paths()
+        .into_iter()
+        .filter(|path| keyboard::is_screen(path))
+        .filter_map(|path| Device::query(path, STEELSERIES))
+        .find(|device| device.feature == keyboard::REPORT)?
+        .open()
+        .ok()
+}
+
+pub fn set_feature(file: &File, report: &[u8]) -> bool {
+    let handle = HANDLE(file.as_raw_handle());
+    unsafe { HidD_SetFeature(handle, report.as_ptr().cast::<c_void>(), report.len() as u32) != 0 }
 }
 
 impl HidTransport {
@@ -134,11 +154,12 @@ struct Device {
     product: u16,
     input: usize,
     output: usize,
+    feature: usize,
 }
 
 impl Device {
     /// Returns None for devices of other makers.
-    fn query(path: String) -> Option<Self> {
+    fn query(path: String, maker: u16) -> Option<Self> {
         // Asking for no access works even for devices that another program holds.
         let file = OpenOptions::new().access_mode(0).share_mode(SHARE_READ_WRITE).open(&path).ok()?;
         let handle = HANDLE(file.as_raw_handle());
@@ -146,7 +167,7 @@ impl Device {
             HIDD_ATTRIBUTES { Size: size_of::<HIDD_ATTRIBUTES>() as u32, ..Default::default() };
         let mut caps = HIDP_CAPS::default();
         unsafe {
-            if HidD_GetAttributes(handle, &mut attributes) == 0 || attributes.VendorID != LOGITECH {
+            if HidD_GetAttributes(handle, &mut attributes) == 0 || attributes.VendorID != maker {
                 return None;
             }
             let mut description = PHIDP_PREPARSED_DATA::default();
@@ -164,6 +185,7 @@ impl Device {
             product: attributes.ProductID,
             input: caps.InputReportByteLength.into(),
             output: caps.OutputReportByteLength.into(),
+            feature: caps.FeatureReportByteLength.into(),
         })
     }
 

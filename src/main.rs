@@ -36,7 +36,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         move || _ = events.send(Event::Mouse)
     };
 
-    let tray = Tray::new(mouse_may_have_changed.clone(), Autostart::for_this_program()?)?;
+    let mouse_used = {
+        let events = events.clone();
+        move |product| _ = events.send(Event::Moved(product))
+    };
+
+    let tray = Tray::new(mouse_may_have_changed.clone(), mouse_used, Autostart::for_this_program()?)?;
     airpods::watch(settings.air_pods, move |pods| _ = events.send(Event::Pods(pods)));
 
     let mouse = MouseReader::new(hid::open_all, mouse_may_have_changed);

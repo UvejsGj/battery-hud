@@ -1,5 +1,6 @@
 //! The icon near the clock, with its tooltip and menu.
 
+use crate::motion;
 use crate::startup::Autostart;
 use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::*;
@@ -21,6 +22,7 @@ const AUTOSTART: usize = 3;
 /// The window procedure is a plain function, so what it needs is kept here.
 struct State {
     on_refresh: Box<dyn Fn() + Send + Sync>,
+    on_mouse_used: Box<dyn Fn(u16) + Send + Sync>,
     autostart: Autostart,
     tooltip: Mutex<String>,
     icon: isize,
@@ -37,7 +39,12 @@ unsafe impl Send for Tray {}
 
 impl Tray {
     /// `on_refresh` is called for the Refresh menu item and whenever a device is plugged in or removed.
-    pub fn new(on_refresh: impl Fn() + Send + Sync + 'static, autostart: Autostart) -> Result<Self> {
+    /// `on_mouse_used` gets the product number of the Logitech mouse in use, about once a second.
+    pub fn new(
+        on_refresh: impl Fn() + Send + Sync + 'static,
+        on_mouse_used: impl Fn(u16) + Send + Sync + 'static,
+        autostart: Autostart,
+    ) -> Result<Self> {
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let instance: HINSTANCE = GetModuleHandleW(PCWSTR::null())?.into();
@@ -45,6 +52,7 @@ impl Tray {
             let icon = LoadImageW(Some(instance), ICON_RESOURCE, IMAGE_ICON, width, height, LR_DEFAULTCOLOR)?;
             let state = State {
                 on_refresh: Box::new(on_refresh),
+                on_mouse_used: Box::new(on_mouse_used),
                 autostart,
                 icon: icon.0 as isize,
                 tooltip: Mutex::new("Battery HUD".into()),
@@ -64,6 +72,7 @@ impl Tray {
                 Default::default(), NAME, NAME, WS_OVERLAPPED, 0, 0, 0, 0, None, None, Some(instance), None,
             )?;
             show_icon(window, NIM_ADD);
+            motion::resume(window);
             Ok(Self(window))
         }
     }
@@ -109,6 +118,13 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM
                 (state.on_refresh)();
                 return LRESULT(1);
             }
+            WM_INPUT => {
+                if let Some(product) = motion::used_mouse(window, l) {
+                    (state.on_mouse_used)(product);
+                }
+                return DefWindowProcW(window, message, w, l); // frees the input data
+            }
+            WM_TIMER if w.0 == motion::TIMER => motion::resume(window),
             WM_DESTROY => {
                 show_icon(window, NIM_DELETE);
                 PostQuitMessage(0);

@@ -2,6 +2,7 @@ mod airpods;
 mod display;
 mod gamesense;
 mod hidpp;
+mod motion;
 mod mouse;
 mod settings;
 mod startup;

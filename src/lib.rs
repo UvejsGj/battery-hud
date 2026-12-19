@@ -7,6 +7,7 @@ pub mod gamesense;
 pub mod hid;
 pub mod hidpp;
 pub mod model;
+pub mod motion;
 pub mod mouse;
 pub mod settings;
 pub mod startup;

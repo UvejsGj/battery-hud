@@ -8,6 +8,9 @@ pub type OnReport = Box<dyn Fn(&[u8]) + Send>;
 
 /// One open receiver or wired device.
 pub trait Transport: Send {
+    /// The USB product number, which tells the receivers of different mice apart.
+    fn product(&self) -> u16;
+
     /// Sends a report and returns the first matching answer, or None on timeout or when unplugged.
     fn request(&self, report: &[u8], is_reply: &dyn Fn(&[u8]) -> bool, timeout: Duration) -> Option<Vec<u8>>;
 
@@ -36,11 +39,17 @@ struct Battery {
     index: u8,
 }
 
-/// Reads the battery over HID++ 2.0 from the first receiver that has a mouse awake.
+/// Reads the battery over HID++ 2.0 from the mouse that was used last. Until one is used, or when that one is
+/// switched off, from the first receiver that has a mouse awake.
 pub struct MouseReader {
     open: Open,
     on_change: Arc<dyn Fn() + Send + Sync>,
     battery: Option<Battery>,
+    last_used: Option<u16>,
+    /// A mouse that moves but has no battery to ask for, remembered until the next read.
+    no_battery: Option<u16>,
+    /// The product that `name` belongs to.
+    named: Option<u16>,
     /// Kept while the mouse is asleep, so the label does not change.
     name: Option<String>,
     name_is_current: bool,
@@ -52,20 +61,39 @@ impl MouseReader {
         open: impl FnMut() -> Vec<Box<dyn Transport>> + Send + 'static,
         on_change: impl Fn() + Send + Sync + 'static,
     ) -> Self {
-        Self { open: Box::new(open), on_change: Arc::new(on_change), battery: None, name: None, name_is_current: false }
+        Self {
+            open: Box::new(open),
+            on_change: Arc::new(on_change),
+            battery: None,
+            last_used: None,
+            no_battery: None,
+            named: None,
+            name: None,
+            name_is_current: false,
+        }
     }
 
-    fn find(&mut self) {
-        self.name_is_current = false; // it may be another mouse
-        self.battery = (self.open)().into_iter().find_map(find_battery);
-        if let Some(Battery { transport, device, index, .. }) = &self.battery {
-            let (device, index, on_change) = (*device, *index, self.on_change.clone());
-            transport.listen(Box::new(move |report| {
-                if hidpp::is_battery_change(report, device, index) {
-                    on_change();
-                }
-            }));
+    fn find(&mut self) -> Option<Battery> {
+        let mut transports = (self.open)();
+        transports.sort_by_key(|transport| Some(transport.product()) != self.last_used); // that one first
+        transports.into_iter().find_map(find_battery)
+    }
+
+    fn show(&mut self, battery: Battery) {
+        let product = Some(battery.transport.product());
+        if self.named != product {
+            self.named = product;
+            self.name = None;
         }
+        self.name_is_current = false; // a receiver can have another mouse by now
+
+        let (device, index, on_change) = (battery.device, battery.index, self.on_change.clone());
+        battery.transport.listen(Box::new(move |report| {
+            if hidpp::is_battery_change(report, device, index) {
+                on_change();
+            }
+        }));
+        self.battery = Some(battery);
     }
 
     fn read_level(&self) -> Option<Level> {
@@ -96,12 +124,38 @@ impl MouseReader {
 }
 
 impl Mouse for MouseReader {
+    fn moved(&mut self, product: u16) -> bool {
+        let shown = self.battery.as_ref().is_some_and(|battery| battery.transport.product() == product);
+        if shown {
+            self.last_used = Some(product);
+        }
+        if shown || self.no_battery == Some(product) {
+            return false;
+        }
+        let mut transports = (self.open)();
+        transports.retain(|transport| transport.product() == product);
+        match transports.into_iter().find_map(find_battery) {
+            Some(battery) => {
+                self.last_used = Some(product);
+                self.show(battery);
+                true
+            }
+            None => {
+                self.no_battery = Some(product);
+                false
+            }
+        }
+    }
+
     fn read(&mut self) -> MouseStatus {
+        self.no_battery = None;
         let mut level = self.read_level();
         if level.is_none() {
             // Not found yet, asleep, or moved between cable and receiver: look again right away.
             self.battery = None;
-            self.find();
+            if let Some(battery) = self.find() {
+                self.show(battery);
+            }
             level = self.read_level();
         }
         if level.is_none() {

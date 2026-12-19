@@ -27,6 +27,10 @@ struct FakeTransport {
 }
 
 impl Transport for FakeTransport {
+    fn product(&self) -> u16 {
+        product(self.index)
+    }
+
     fn request(&self, report: &[u8], is_reply: &dyn Fn(&[u8]) -> bool, _: Duration) -> Option<Vec<u8>> {
         self.world.requests.lock().unwrap().push((self.index, report.to_vec()));
         let script = *self.world.connected.lock().unwrap().get(self.index)?;
@@ -64,6 +68,11 @@ impl World {
             listener(report);
         }
     }
+}
+
+/// Each fake receiver is another model.
+fn product(index: usize) -> u16 {
+    0xC500 + index as u16
 }
 
 fn setup(scripts: &[Script]) -> (Arc<World>, MouseReader) {
@@ -122,11 +131,21 @@ fn g502(r: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+fn superlight(r: &[u8]) -> Option<Vec<u8>> {
+    match r {
+        _ if r[1] == 1 && is_lookup(r, 0x0005) => ok(r, &[3]),
+        _ if r[1] == 1 && is_call(r, 3, 1) => ok(r, b"PRO X 2"),
+        _ if r[1] == 1 && is_call(r, 5, 1) => ok(r, &[55, 4, 0, 0]),
+        _ => nameless(r),
+    }
+}
+
 fn status(level: Level, name: Option<&str>) -> MouseStatus {
     MouseStatus { level, name: name.map(String::from) }
 }
 
 const G502: Option<&str> = Some("G502 X PLUS");
+const SUPERLIGHT: Option<&str> = Some("PRO X 2");
 
 #[test]
 fn reads_level_and_name() {
@@ -234,6 +253,83 @@ fn battery_change_is_reported_at_once() {
     assert_eq!(world.changes.load(SeqCst), 0);
     world.send(&[0x11, 1, 5, 0, 82, 8, 1]);
     assert_eq!(world.changes.load(SeqCst), 1);
+}
+
+#[test]
+fn the_mouse_that_moves_is_shown() {
+    let (world, mut mouse) = setup(&[g502, superlight]);
+    assert_eq!(mouse.read(), status(level(82), G502));
+
+    assert!(mouse.moved(product(1)));
+    assert_eq!(mouse.read(), status(level(55), SUPERLIGHT));
+    assert_eq!(world.open_now(), 1);
+
+    assert!(mouse.moved(product(0)));
+    assert_eq!(mouse.read(), status(level(82), G502));
+}
+
+#[test]
+fn moving_the_shown_mouse_asks_nothing() {
+    let (world, mut mouse) = setup(&[g502, superlight]);
+    mouse.read();
+    world.requests.lock().unwrap().clear();
+    assert!(!mouse.moved(product(0)));
+    assert_eq!(world.requests.lock().unwrap().len(), 0);
+}
+
+/// Such as a cheap wired mouse. It must not be asked again every time it moves.
+#[test]
+fn moving_a_mouse_without_battery_keeps_the_shown_one() {
+    let (world, mut mouse) = setup(&[g502, absent]);
+    mouse.read();
+    assert!(!mouse.moved(product(1)));
+    world.requests.lock().unwrap().clear();
+    assert!(!mouse.moved(product(1)));
+    assert_eq!(world.requests.lock().unwrap().len(), 0);
+    assert_eq!(mouse.read(), status(level(82), G502));
+}
+
+#[test]
+fn mouse_that_is_switched_off_and_on_again_is_shown_when_it_moves() {
+    let (world, mut mouse) = setup(&[g502, superlight]);
+    mouse.moved(product(1));
+    mouse.read();
+    world.connect(&[g502, absent]);
+    assert_eq!(mouse.read(), status(level(82), G502));
+    world.connect(&[g502, superlight]);
+    assert!(mouse.moved(product(1)));
+    assert_eq!(mouse.read(), status(level(55), SUPERLIGHT));
+}
+
+#[test]
+fn sleeping_mouse_is_found_as_soon_as_it_moves() {
+    let (world, mut mouse) = setup(&[g502]);
+    mouse.read();
+    world.connect(&[absent]);
+    mouse.read();
+    world.connect(&[g502]);
+    assert!(mouse.moved(product(0)));
+    assert_eq!(mouse.read(), status(level(82), G502));
+}
+
+/// After both slept, the one that was used last is looked for first.
+#[test]
+fn last_used_mouse_comes_first() {
+    let (world, mut mouse) = setup(&[g502, superlight]);
+    mouse.moved(product(1));
+    mouse.read();
+    world.connect(&[absent, absent]);
+    assert_eq!(mouse.read(), status(Level::UNKNOWN, SUPERLIGHT));
+    world.connect(&[g502, superlight]);
+    assert_eq!(mouse.read(), status(level(55), SUPERLIGHT));
+}
+
+#[test]
+fn name_of_the_other_mouse_is_not_kept_when_the_new_one_is_slow() {
+    let (_, mut mouse) = setup(&[g502, |r| if is_lookup(r, 0x0005) { None } else { superlight(r) }]);
+    mouse.read();
+    mouse.moved(product(1));
+    assert_eq!(mouse.read(), status(level(55), None));
 }
 
 #[test]

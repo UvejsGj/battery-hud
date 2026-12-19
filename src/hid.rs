@@ -26,6 +26,7 @@ type Listener = Arc<Mutex<Option<OnReport>>>;
 /// file. Requests go out on the long one, but a receiver says "no such device" on the short one, so both
 /// are read.
 struct HidTransport {
+    product: u16,
     output: File,
     reports: Receiver<Vec<u8>>,
     readers: Vec<Reader>,
@@ -56,11 +57,15 @@ impl HidTransport {
         let listener = Listener::default();
         let mut readers = vec![Reader::start(long, sender.clone(), listener.clone())?];
         readers.extend(short.and_then(|short| Reader::start(short, sender, listener.clone())));
-        Some(Self { output, reports, readers, listener })
+        Some(Self { product: long.product, output, reports, readers, listener })
     }
 }
 
 impl Transport for HidTransport {
+    fn product(&self) -> u16 {
+        self.product
+    }
+
     fn request(&self, report: &[u8], is_reply: &dyn Fn(&[u8]) -> bool, timeout: Duration) -> Option<Vec<u8>> {
         while self.reports.try_recv().is_ok() {} // forget late answers to earlier requests
 
@@ -126,6 +131,7 @@ impl Reader {
 
 struct Device {
     path: String,
+    product: u16,
     input: usize,
     output: usize,
 }
@@ -155,6 +161,7 @@ impl Device {
         }
         Some(Self {
             path,
+            product: attributes.ProductID,
             input: caps.InputReportByteLength.into(),
             output: caps.OutputReportByteLength.into(),
         })

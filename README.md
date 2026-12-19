@@ -39,8 +39,8 @@ To remove the app, switch off **Start with Windows**, choose **Exit** and delete
 Changes are shown as the mouse, Windows or the AirPods report them. Timers cover anything that was not
 reported.
 
-The app does not use the internet. It only talks to the mouse and to SteelSeries GG on the same PC, and listens
-for the Bluetooth signals that AirPods send out. It never connects to the AirPods.
+The app does not use the internet. It only talks to the mouse and to SteelSeries GG on the same PC, checks about
+once a second which mouse is being used, and listens for the Bluetooth signals that AirPods send out. It never connects to the AirPods.
 
 ## Settings
 
@@ -64,7 +64,8 @@ the matching tool in the `tools` folder, run from a terminal:
 
 Good to know:
 
-- If several mice are switched on, the first one found is shown until it is switched off.
+- If you have several Logitech mice, the one you are using is shown. Two mice on receivers of the same model
+  cannot be told apart.
 - Long mouse names are shortened to 11 characters so that the percentage always fits.
 
 ## Build it yourself

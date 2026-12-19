@@ -5,6 +5,9 @@ use std::time::{Duration, Instant};
 
 pub trait Mouse {
     fn read(&mut self) -> MouseStatus;
+
+    /// Someone uses the mouse with this product number. Returns true when it is now the one to show.
+    fn moved(&mut self, product: u16) -> bool;
 }
 
 pub trait Display {
@@ -15,6 +18,8 @@ pub trait Display {
 pub enum Event {
     /// The mouse may have changed: its battery, its cable, or the user asked for a refresh.
     Mouse,
+    /// The mouse with this product number is being used.
+    Moved(u16),
     Pods(PodsStatus),
 }
 
@@ -89,6 +94,7 @@ impl<M: Mouse, D: Display> Updater<M, D> {
         for event in events {
             match event {
                 Event::Mouse => mouse_changed = true,
+                Event::Moved(product) => mouse_changed |= self.mouse.moved(product),
                 Event::Pods(pods) => self.pods = Some(pods),
             }
         }
@@ -96,7 +102,7 @@ impl<M: Mouse, D: Display> Updater<M, D> {
         if mouse_changed {
             self.read_mouse(now);
         } else if self.shown.as_ref() == Some(&self.lines(now)) {
-            return false; // the AirPods repeat the same values several times a second
+            return false; // movements and AirPods signals keep coming, mostly without any news
         }
         self.push(now);
         true

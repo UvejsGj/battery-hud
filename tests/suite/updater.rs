@@ -7,12 +7,22 @@ use std::time::{Duration, Instant};
 #[derive(Clone)]
 struct FakeMouse(Arc<Mutex<(Level, usize)>>);
 
+/// The other mouse, with 55%.
+const OTHER: u16 = 0xC54D;
+
 impl FakeMouse {
     fn set(&self, level: Level) { self.0.lock().unwrap().0 = level; }
     fn reads(&self) -> usize { self.0.lock().unwrap().1 }
 }
 
 impl Mouse for FakeMouse {
+    fn moved(&mut self, product: u16) -> bool {
+        if product == OTHER {
+            self.set(level(55));
+        }
+        product == OTHER
+    }
+
     fn read(&mut self) -> MouseStatus {
         let mut state = self.0.lock().unwrap();
         state.1 += 1;
@@ -101,6 +111,16 @@ fn mouse_change_is_read_and_shown_at_once() {
     mouse.set(charging(83));
     updater.handle([Event::Mouse], start + secs(1));
     assert_eq!(screen.shown()[1][0], "MOUSE 83%+");
+}
+
+#[test]
+fn another_mouse_is_shown_as_soon_as_it_moves() {
+    let (_, screen, mut updater) = setup(5);
+    let start = Instant::now();
+    updater.tick(start);
+    assert!(!updater.handle([Event::Moved(0xC547)], start)); // the one already shown
+    assert!(updater.handle([Event::Moved(OTHER)], start));
+    assert_eq!(screen.shown().iter().map(|l| l[0].as_str()).collect::<Vec<_>>(), ["MOUSE 82%", "MOUSE 55%"]);
 }
 
 #[test]

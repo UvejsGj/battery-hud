@@ -1,6 +1,6 @@
 use crate::{charging, level};
-use battery_hud::display::{self, page, page_count, tooltip, warning};
-use battery_hud::model::{DeviceStatus, Level, PodsStatus};
+use battery_hud::display::{self, Entry, page, page_count, tooltip, warning};
+use battery_hud::model::{DeviceStatus, Kind, Level, Other, PodsStatus};
 use std::time::{Duration, Instant};
 
 const STALE: Duration = Duration::from_secs(120);
@@ -9,14 +9,18 @@ fn device(level: Level, name: Option<&str>) -> DeviceStatus {
     DeviceStatus { level, name: name.map(String::from) }
 }
 
+fn other(kind: Kind, percent: u8, name: Option<&str>) -> Other {
+    Other { kind, status: device(level(percent), name) }
+}
+
 fn entries(
     mouse: Option<&DeviceStatus>,
-    others: &[DeviceStatus],
+    others: &[Other],
     pods: Option<&PodsStatus>,
     now: Instant,
     pods_stale: Duration,
 ) -> Vec<String> {
-    display::entries(mouse, others, pods, now, pods_stale).into_iter().map(|entry| entry.text).collect()
+    display::entries(mouse, others, pods, now, pods_stale).into_iter().map(|entry| entry.to_string()).collect()
 }
 
 fn only_mouse(mouse: Option<&DeviceStatus>) -> Vec<String> {
@@ -32,30 +36,29 @@ fn only_pods(left: Level, right: Level, case: Level) -> Vec<String> {
 fn every_device_gets_a_line_with_the_mouse_first() {
     let at = Instant::now();
     let pods = PodsStatus { left: level(70), right: level(80), case: level(100), at };
-    let others = [device(level(60), Some("G915 TKL")), device(level(45), Some("WH-1000XM5"))];
+    let others = [other(Kind::Keyboard, 60, Some("G915 TKL")), other(Kind::Headset, 45, Some("WH-1000XM5"))];
     assert_eq!(
         entries(Some(&device(level(82), Some("G502 X PLUS"))), &others, Some(&pods), at, STALE),
-        ["G502 X PLUS 82%", "G915 TKL 60%", "WH-1000XM5 45%", "L70 R80 C100"]
+        ["G502 X PLUS 82%", "G915 TKL 60%", "WH-1000XM5 45%", "AirPods left 70%, right 80%, case 100%"]
     );
 }
 
 #[test]
-fn charging_gets_plus() {
-    assert_eq!(only_mouse(Some(&device(charging(82), None))), ["MOUSE 82%+"]);
-    assert_eq!(only_pods(charging(70), level(80), charging(100)), ["L70+ R80 C100+"]);
+fn charging_is_mentioned() {
+    assert_eq!(only_mouse(Some(&device(charging(82), None))), ["MOUSE 82%, charging"]);
 }
 
 #[test]
 fn unknown_values_show_dashes() {
     assert_eq!(only_mouse(None), ["MOUSE --"]);
     assert_eq!(only_mouse(Some(&device(Level::UNKNOWN, Some("G502 X PLUS")))), ["G502 X PLUS --"]);
-    assert_eq!(only_pods(Level::UNKNOWN, level(80), level(100)), ["L-- R80 C100"]);
+    assert_eq!(only_pods(Level::UNKNOWN, level(80), level(100)), ["AirPods left --, right 80%, case 100%"]);
 }
 
 /// Someone without a Logitech mouse should not see "MOUSE --" forever.
 #[test]
 fn mouse_that_was_never_found_is_left_out_when_there_is_something_else() {
-    let keyboard = [device(level(60), Some("G915 TKL"))];
+    let keyboard = [other(Kind::Keyboard, 60, Some("G915 TKL"))];
     let missing = device(Level::UNKNOWN, None);
     assert_eq!(entries(Some(&missing), &keyboard, None, Instant::now(), STALE), ["G915 TKL 60%"]);
 }
@@ -65,35 +68,41 @@ fn old_pods_values_are_left_out() {
     let at = Instant::now();
     let pods = PodsStatus { left: level(70), right: level(80), case: level(100), at };
     let shown = |seconds| entries(None, &[], Some(&pods), at + Duration::from_secs(seconds), STALE);
-    assert_eq!(shown(120), ["L70 R80 C100"]);
+    assert_eq!(shown(120), ["AirPods left 70%, right 80%, case 100%"]);
     assert_eq!(shown(121), ["MOUSE --"]);
 }
 
-/// The screen has room for "G502 X PLUS 86%"; a longer name must not push the percentage off it.
-#[test]
-fn long_name_is_shortened() {
-    for (name, expected) in [
-        ("G502 X PLUS", "G502 X PLUS 86%"),
-        ("PRO X SUPERLIGHT", "PRO X SUPER 86%"),
-        ("G900 CHAOS SPECTRUM", "G900 CHAOS 86%"), // no double space where the name was cut
-    ] {
-        assert_eq!(only_mouse(Some(&device(level(86), Some(name)))), [expected]);
-    }
+fn named(names: &[&str]) -> Vec<Entry> {
+    names.iter().map(|name| display::entry(Kind::Mouse, &device(level(86), Some(name)))).collect()
 }
 
 #[test]
 fn pages_show_two_devices_and_start_over() {
-    let three = ["A", "B", "C"].map(String::from);
+    let three = named(&["A", "B", "C"]);
     assert_eq!(page_count(&three), 2);
-    assert_eq!([page(&three, 0), page(&three, 1), page(&three, 2)], [["A", "B"], ["C", ""], ["A", "B"]]);
-    assert_eq!([1, 2, 4, 5].map(|n| page_count(&vec![String::new(); n])), [1, 1, 2, 3]);
+    assert_eq!([0, 1, 2].map(|number| page(&three, number)), [&three[..2], &three[2..], &three[..2]]);
+    assert_eq!([0, 1, 2, 4, 5].map(|n| page_count(&named(&["A"; 5][..n]))), [1, 1, 1, 2, 3]);
+    assert_eq!(page(&[], 0), []);
 }
 
 #[test]
 fn tooltip_shows_all_devices_and_whether_the_screen_is_reached() {
-    let devices = ["G502 X PLUS 86%", "G915 TKL 60%", "L70 R80 C100"].map(String::from);
-    assert_eq!(tooltip(&devices, true), "G502 X PLUS 86%\nG915 TKL 60%\nL70 R80 C100");
+    let devices = named(&["G502 X PLUS", "PRO X SUPERLIGHT 2"]);
+    assert_eq!(tooltip(&devices, true), "G502 X PLUS 86%\nPRO X SUPERLIGHT 2 86%");
     assert_eq!(tooltip(&devices[..1], false), "G502 X PLUS 86%\nCannot reach the keyboard screen");
+}
+
+/// The panel has an icon for every kind.
+#[test]
+fn entries_know_what_they_are() {
+    let at = Instant::now();
+    let pods = PodsStatus { left: level(70), right: level(80), case: level(100), at };
+    let others = [other(Kind::Keyboard, 60, None), other(Kind::Headset, 45, None)];
+    let entries = display::entries(Some(&device(level(82), None)), &others, Some(&pods), at, STALE);
+    let kinds: Vec<_> = entries.iter().map(|entry| (entry.kind, entry.name())).collect();
+    let expected = [(Kind::Mouse, "MOUSE"), (Kind::Keyboard, "KEYBOARD"), (Kind::Headset, "HEADSET"), (Kind::Earbuds, "AirPods")];
+    assert_eq!(kinds, expected);
+    assert_eq!(entries[3].parts, Some([level(70), level(80), level(100)]));
 }
 
 /// The names are what the menu lists.

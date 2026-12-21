@@ -2,6 +2,10 @@
 
 use crate::settings::{Change, Settings};
 
+/// The usual choices.
+pub const PAGE_SECONDS: [u64; 3] = [3, 5, 10];
+pub const LOW_BATTERY: [u8; 3] = [0, 10, 20];
+
 pub struct Menu {
     pub settings: Settings,
     /// The names of all devices that were found so far.
@@ -48,11 +52,11 @@ impl Menu {
             Item::Group { text: "Show".into(), items: self.shown_devices() },
             Item::Group {
                 text: "Switch devices every".into(),
-                items: numbers([3, 5, 10], settings.page_seconds, |n| format!("{n} seconds"), Change::PageSeconds),
+                items: choices(PAGE_SECONDS, settings.page_seconds, |n| format!("{n} seconds"), Change::PageSeconds),
             },
             Item::Group {
                 text: "Low battery warning".into(),
-                items: numbers([0, 10, 20], settings.low_battery_percent, percent, Change::LowBattery),
+                items: choices(LOW_BATTERY, settings.low_battery_percent, percent, Change::LowBattery),
             },
             choice("Look for updates", settings.check_for_updates, Action::Change(Change::CheckForUpdates)),
             choice("Start with Windows", autostart, Action::Autostart),
@@ -75,15 +79,20 @@ fn choice(text: impl Into<String>, ticked: bool, action: Action) -> Item {
     Item::Choice { text: text.into(), ticked, action }
 }
 
+fn choices<N: Copy + Ord>(usual: [N; 3], current: N, text: fn(N) -> String, change: fn(N) -> Change) -> Vec<Item> {
+    let item = |n| choice(text(n), n == current, Action::Change(change(n)));
+    numbers(usual, current).into_iter().map(item).collect()
+}
+
 /// The usual numbers, and the current one if the settings file has another.
-fn numbers<N: Copy + Ord>(usual: [N; 3], current: N, text: fn(N) -> String, change: fn(N) -> Change) -> Vec<Item> {
+pub fn numbers<N: Copy + Ord>(usual: [N; 3], current: N) -> Vec<N> {
     let mut numbers = usual.to_vec();
     numbers.push(current);
     numbers.sort();
     numbers.dedup();
-    numbers.into_iter().map(|n| choice(text(n), n == current, Action::Change(change(n)))).collect()
+    numbers
 }
 
-fn percent(limit: u8) -> String {
+pub fn percent(limit: u8) -> String {
     if limit == 0 { "Off".into() } else { format!("{limit}%") }
 }

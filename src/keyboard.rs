@@ -3,19 +3,12 @@
 //! The picture formats were worked out by the projects apex-tux (https://github.com/not-jan/apex-tux) and, for the
 //! Apex Pro TKL 2023, steelclock-go (https://github.com/pozitronik/steelclock-go).
 
+use crate::display::Page;
 use crate::hid;
+use crate::picture::{self, Picture};
 use crate::updater::Display;
-use std::ffi::c_void;
 use std::fs::File;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::COLORREF;
-use windows::Win32::Graphics::Gdi::*;
-use windows::core::w;
-
-const WIDTH: usize = 128;
-const HEIGHT: usize = 40;
-/// One bit for every dot, row by row, with the leftmost dot in the highest bit.
-const PICTURE: usize = WIDTH * HEIGHT / 8;
 
 /// How some models want to get their pictures.
 pub struct Format {
@@ -50,21 +43,21 @@ impl<G: Display, K: Display> Screen<G, K> {
 }
 
 impl<G: Display, K: Display> Display for Screen<G, K> {
-    fn show(&mut self, lines: &[String; 2]) -> bool {
+    fn show(&mut self, page: &Page) -> bool {
         let Some(missed) = self.gg_missed else {
-            if self.gg.show(lines) {
+            if self.gg.show(page) {
                 return true;
             }
             self.gg_missed = Some(Instant::now());
-            return self.keyboard.show(lines);
+            return self.keyboard.show(page);
         };
 
         // The keyboard goes first, because it can take a second to find out that GG is still away.
-        let shown = self.keyboard.show(lines);
+        let shown = self.keyboard.show(page);
         if shown && missed.elapsed() < self.retry {
             return true;
         }
-        if self.gg.show(lines) {
+        if self.gg.show(page) {
             self.gg_missed = None;
             self.keyboard.release();
             return true;
@@ -79,8 +72,8 @@ impl<G: Display, K: Display> Display for Screen<G, K> {
 pub struct Keyboard(Option<(File, &'static Format)>);
 
 impl Display for Keyboard {
-    fn show(&mut self, lines: &[String; 2]) -> bool {
-        let picture = picture(lines);
+    fn show(&mut self, page: &Page) -> bool {
+        let picture = picture::draw(page);
         let draw = |(file, format): &(File, &Format)| hid::set_feature(file, &format.report(&picture));
         if self.0.as_ref().is_some_and(draw) {
             return true;
@@ -99,7 +92,7 @@ impl Drop for Keyboard {
     /// The keyboard would keep showing the last levels after the app is closed.
     fn drop(&mut self) {
         if let Some((file, format)) = &self.0 {
-            hid::set_feature(file, &format.report(&[0; PICTURE]));
+            hid::set_feature(file, &format.report(&picture::draw(&Page::default())));
         }
     }
 }
@@ -113,59 +106,9 @@ pub fn format(path: &str) -> Option<&'static Format> {
 
 impl Format {
     /// Report number 0, the command, the picture, and zeros up to the full length.
-    pub fn report(&self, picture: &[u8; PICTURE]) -> Vec<u8> {
+    pub fn report(&self, picture: &Picture) -> Vec<u8> {
         let mut report = [&[0], self.command, picture].concat();
         report.resize(self.length, 0);
         report
     }
-}
-
-/// Windows draws the letters. The picture stays empty if it cannot.
-pub fn picture(lines: &[String; 2]) -> [u8; PICTURE] {
-    #[repr(C)]
-    struct Format {
-        header: BITMAPINFOHEADER,
-        colors: [u32; 2],
-    }
-    let format = Format {
-        header: BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: WIDTH as i32,
-            biHeight: -(HEIGHT as i32), // negative puts the top row first
-            biPlanes: 1,
-            biBitCount: 1,
-            ..Default::default()
-        },
-        colors: [0, 0xFFFFFF],
-    };
-
-    let mut picture = [0; PICTURE];
-    let mut dots: *mut c_void = std::ptr::null_mut();
-    unsafe {
-        let canvas = CreateCompatibleDC(None);
-        let info = (&raw const format).cast::<BITMAPINFO>();
-        if let Ok(bitmap) = CreateDIBSection(Some(canvas), info, DIB_RGB_COLORS, &mut dots, None, 0) {
-            // 17 letters of this size fit, which is enough for "G502 X PLUS 100%+".
-            let font = CreateFontW(
-                -13, 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS, NONANTIALIASED_QUALITY, FIXED_PITCH.0.into(), w!("Consolas"),
-            );
-            SelectObject(canvas, bitmap.into());
-            SelectObject(canvas, font.into());
-            SetTextColor(canvas, COLORREF(0xFFFFFF));
-            SetBkColor(canvas, COLORREF(0));
-            for (line, top) in lines.iter().zip([3, 21]) {
-                let letters: Vec<u16> = line.encode_utf16().collect();
-                let _ = TextOutW(canvas, 4, top, &letters);
-            }
-            let _ = GdiFlush(); // Windows may still be drawing
-            picture.copy_from_slice(std::slice::from_raw_parts(dots.cast(), PICTURE));
-            let _ = DeleteDC(canvas);
-            let _ = DeleteObject(bitmap.into());
-            let _ = DeleteObject(font.into());
-        } else {
-            let _ = DeleteDC(canvas);
-        }
-    }
-    picture
 }

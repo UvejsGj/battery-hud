@@ -1,5 +1,7 @@
-//! Shows two text lines through the local web API of SteelSeries GG.
+//! Shows the picture through the local web API of SteelSeries GG.
 
+use crate::display::Page;
+use crate::picture::{self, Picture};
 use crate::updater::Display;
 use serde_json::{Value, json};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -8,7 +10,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 const GAME: &str = "OLED_BATTERY";
-const EVENT: &str = "BATTERY";
+/// Older versions sent text with the event BATTERY, and GG remembers what belongs to an event.
+const EVENT: &str = "PICTURE";
 
 pub fn metadata() -> Value {
     json!({
@@ -20,7 +23,7 @@ pub fn metadata() -> Value {
 }
 
 pub fn bind_event() -> Value {
-    let line = |key| json!({ "has-text": true, "context-frame-key": key });
+    let blank = vec![0; size_of::<Picture>()]; // until the first event
     json!({
         "game": GAME,
         "event": EVENT,
@@ -29,19 +32,19 @@ pub fn bind_event() -> Value {
         "icon_id": 0,
         "value_optional": true,
         "handlers": [{
-            "device-type": "screened",
+            "device-type": "screened-128x40",
             "mode": "screen",
             "zone": "one",
-            "datas": [{ "lines": [line("line1"), line("line2")] }],
+            "datas": [{ "has-text": false, "image-data": blank }],
         }],
     })
 }
 
-pub fn event(lines: &[String; 2], value: u8) -> Value {
+pub fn event(picture: &Picture, value: u8) -> Value {
     json!({
         "game": GAME,
         "event": EVENT,
-        "data": { "value": value, "frame": { "line1": lines[0], "line2": lines[1] } },
+        "data": { "value": value, "frame": { "image-data-128x40": picture.as_slice() } },
     })
 }
 
@@ -69,7 +72,7 @@ impl<R: FnMut() -> io::Result<String>> GameSense<R> {
         Self { resolve, address: None, value: 2 }
     }
 
-    fn push(&mut self, lines: &[String; 2]) -> io::Result<()> {
+    fn push(&mut self, picture: &Picture) -> io::Result<()> {
         let address = match self.address.take() {
             Some(address) => address,
             None => {
@@ -79,17 +82,17 @@ impl<R: FnMut() -> io::Result<String>> GameSense<R> {
                 address
             }
         };
-        post(&address, "/game_event", &event(lines, self.value))?;
+        post(&address, "/game_event", &event(picture, self.value))?;
         self.address = Some(address); // only kept when all went well
         Ok(())
     }
 }
 
 impl<R: FnMut() -> io::Result<String>> Display for GameSense<R> {
-    fn show(&mut self, lines: &[String; 2]) -> bool {
+    fn show(&mut self, page: &Page) -> bool {
         // GG can skip an event whose value is unchanged, so the value alternates.
         self.value = if self.value == 1 { 2 } else { 1 };
-        self.push(lines).is_ok()
+        self.push(&picture::draw(page)).is_ok()
     }
 }
 

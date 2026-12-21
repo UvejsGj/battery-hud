@@ -1,6 +1,7 @@
 mod airpods;
 mod bluetooth;
 mod display;
+mod flyout;
 mod gamesense;
 mod hidpp;
 mod keyboard;
@@ -10,6 +11,9 @@ mod menu;
 mod mice;
 mod motion;
 mod others;
+mod paint;
+mod panel;
+mod picture;
 mod razer;
 mod self_update;
 mod settings;

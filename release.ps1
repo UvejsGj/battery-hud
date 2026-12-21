@@ -24,7 +24,11 @@ $folder = Join-Path $PSScriptRoot "dist\$name"
 
 if (Test-Path $folder) { Remove-Item $folder -Recurse }
 New-Item -ItemType Directory "$folder\tools" | Out-Null
-Copy-Item "$built\battery-hud.exe", appsettings.json, README.md, LICENSE.txt, THIRD-PARTY.txt $folder
+Copy-Item "$built\battery-hud.exe", appsettings.json, LICENSE.txt, THIRD-PARTY.txt $folder
+# The pictures stay on GitHub, because they are bigger than the app.
+$pictures = "https://raw.githubusercontent.com/UvejsGj/battery-hud/v$($project.packages[0].version)/assets/"
+$readme = [IO.File]::ReadAllText("$PSScriptRoot\README.md") -replace '(src|srcset)="assets/', "`$1=`"$pictures"
+[IO.File]::WriteAllText("$folder\README.md", $readme)
 Copy-Item "$built\battery-probe.exe", "$built\airpods-sniffer.exe" "$folder\tools"
 Compress-Archive $folder "$folder.zip" -Force
 Get-FileHash "$folder.zip" | Format-List Hash, Path

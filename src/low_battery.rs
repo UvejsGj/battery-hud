@@ -15,7 +15,7 @@ pub struct LowBattery {
 impl LowBattery {
     /// Returns whether any battery is at `limit` or below, and the names and levels of those that are so for the first
     /// time. A limit of 0 switches this off, and a new limit starts over.
-    pub fn check(&mut self, entries: &[Entry], limit: u8) -> (bool, Vec<(String, u8)>) {
+    pub fn check<'a>(&mut self, entries: impl IntoIterator<Item = &'a Entry>, limit: u8) -> (bool, Vec<(String, u8)>) {
         if self.limit != limit {
             *self = Self { reported: Vec::new(), limit };
         }
@@ -25,7 +25,7 @@ impl LowBattery {
             let reported = self.reported.contains(name);
             match entry.level.percent {
                 None => low |= reported, // asleep
-                Some(percent) if limit > 0 && percent <= limit && !entry.level.charging => {
+                Some(percent) if entry.level.is_low(limit) => {
                     low = true;
                     if !reported {
                         self.reported.push(name.clone());

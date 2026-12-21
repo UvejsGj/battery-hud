@@ -31,7 +31,7 @@ fn main() {
             let start = Instant::now();
             let status = reader.read();
             let took = start.elapsed().as_millis();
-            println!("{:>6.1} s  #{} {kind:?}: {}  ({took} ms)", seconds(), *index + 1, describe(&status));
+            println!("{:>6.1} s  #{} {kind:?}: {}  ({took} ms)", seconds(), *index + 1, describe(*kind, &status));
         }
         let mut steelseries = steelseries::mice(&steelseries::open);
         steelseries.extend(steelseries::headsets(&steelseries::open));
@@ -41,17 +41,15 @@ fn main() {
                 println!("{:>6.1} s  {source}: nothing with a battery is awake", seconds());
             }
             for device in found {
-                println!("{:>6.1} s  {source} {:?}: {}", seconds(), device.kind, describe(&device.status));
+                println!("{:>6.1} s  {source} {:?}: {}", seconds(), device.kind, describe(device.kind, &device.status));
             }
         }
     }
 }
 
-fn describe(device: &DeviceStatus) -> String {
+fn describe(kind: Kind, device: &DeviceStatus) -> String {
     match device.level.percent {
         None => "none, or switched off".into(),
-        Some(_) => {
-            format!("{}  shown as \"{}\"", device.name.as_deref().unwrap_or("(no name)"), display::entry(device).text)
-        }
+        Some(_) => display::entry(kind, device).to_string(),
     }
 }

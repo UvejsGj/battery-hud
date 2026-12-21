@@ -109,9 +109,10 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
     let (done, finished) = channel();
     std::thread::spawn(move || {
         Updater::new(mouse, screen, options).run(inbox, |report| {
-            tray.show(display::tooltip(&report.entries, report.reached), report.low, report.devices);
-            if !report.warnings.is_empty() {
-                tray.notify("Low battery", &display::warning(&report.warnings));
+            let warning = (!report.warnings.is_empty()).then(|| display::warning(&report.warnings));
+            tray.show(report);
+            if let Some(warning) = warning {
+                tray.notify("Low battery", &warning);
             }
         });
         _ = done.send(());
@@ -123,7 +124,7 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
     Ok(update.try_recv().ok())
 }
 
-/// Shows updates in the menu and installs them when the user chooses that.
+/// Shows updates in the panel and installs them when the user chooses that.
 fn offer_updates(
     program: PathBuf,
     tray: Tray,
@@ -137,7 +138,7 @@ fn offer_updates(
         News::Available { version, first_time } => {
             tray.set_update(Update::Available(version.to_string()));
             if first_time {
-                tray.notify(&format!("Battery HUD {version} is available"), "Right-click the battery icon to update.");
+                tray.notify(&format!("Battery HUD {version} is available"), "Click the battery icon to update.");
             }
         }
         News::Installing => tray.set_update(Update::Installing),

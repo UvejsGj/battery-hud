@@ -1,4 +1,6 @@
-use battery_hud::keyboard::{Screen, format, picture};
+use battery_hud::display::{self, Page};
+use battery_hud::keyboard::{Screen, format};
+use battery_hud::model::{DeviceStatus, Kind, Level};
 use battery_hud::updater::Display;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,8 +13,8 @@ struct Fake {
 }
 
 impl Display for Fake {
-    fn show(&mut self, lines: &[String; 2]) -> bool {
-        self.calls.lock().unwrap().push(format!("{} {}", self.name, lines[0]));
+    fn show(&mut self, page: &Page) -> bool {
+        self.calls.lock().unwrap().push(format!("{} {}", self.name, page.entries[0].name()));
         *self.works.lock().unwrap()
     }
 
@@ -37,7 +39,9 @@ impl World {
     }
 
     fn show(&mut self, text: &str) -> (bool, Vec<String>) {
-        let reached = self.screen.show(&[text.into(), String::new()]);
+        let status = DeviceStatus { level: Level::UNKNOWN, name: Some(text.into()) };
+        let entry = display::entry(Kind::Mouse, &status);
+        let reached = self.screen.show(&Page { entries: vec![entry], count: 1, ..Page::default() });
         (reached, std::mem::take(&mut *self.calls.lock().unwrap()))
     }
 }
@@ -98,26 +102,6 @@ fn only_known_keyboards_are_drawn_on() {
     assert!(!is_screen("VID_1038&PID_161C&MI_00&Col01")); // its keys
     assert!(!is_screen("VID_1038&PID_1640&MI_01")); // nobody is sure yet how this one wants its pictures
     assert!(!is_screen("VID_046D&PID_161C&MI_01"));
-}
-
-fn rows(lines: [&str; 2]) -> Vec<usize> {
-    let picture = picture(&lines.map(String::from));
-    (0..40).filter(|row| picture[row * 16..][..16].iter().any(|byte| *byte != 0)).collect()
-}
-
-#[test]
-fn lines_are_drawn_in_their_own_half() {
-    assert!(rows(["", ""]).is_empty());
-    let (top, bottom) = (rows(["G502 X PLUS 84%", ""]), rows(["", "G502 X PLUS 84%"]));
-    assert!(top.len() >= 8 && top.iter().all(|row| *row < 20), "{top:?}");
-    assert!(bottom.len() >= 8 && bottom.iter().all(|row| *row >= 20), "{bottom:?}");
-}
-
-#[test]
-fn the_longest_line_fits() {
-    let draw = |text: &str| picture(&[text.into(), String::new()]);
-    assert_ne!(draw("G502 X PLUS 100%+"), draw("G502 X PLUS 100%"), "the plus is not visible");
-    assert_ne!(draw("L100+ R100+ C100+"), draw("L100+ R100+ C100"), "the plus is not visible");
 }
 
 #[test]

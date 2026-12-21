@@ -2,7 +2,7 @@
 
 use crate::logitech::LogitechReader;
 use crate::mice::{Listed, Mice, Source};
-use crate::model::{DeviceId, DeviceStatus, Kind};
+use crate::model::{DeviceId, Kind, Other};
 use crate::{bluetooth, hid, others, razer, steelseries};
 
 /// The mice. `on_change` is called, from another thread, when one reports that its battery changed.
@@ -19,7 +19,7 @@ pub fn mice(on_change: impl Fn() + Send + Sync + 'static) -> Mice {
 }
 
 /// Reads the keyboards and headsets that are awake, in this order.
-pub fn others(on_change: impl Fn() + Send + Sync + 'static) -> impl FnMut() -> Vec<DeviceStatus> + Send {
+pub fn others(on_change: impl Fn() + Send + Sync + 'static) -> impl FnMut() -> Vec<Other> + Send {
     let mut logitech = LogitechReader::new(Kind::Keyboard, hid::open_all, on_change);
     let mut razer = razer::Reader::connected(Kind::Keyboard);
     move || {
@@ -28,11 +28,7 @@ pub fn others(on_change: impl Fn() + Send + Sync + 'static) -> impl FnMut() -> V
         found.extend(bluetooth::connected().into_iter().filter(|device| device.kind != Kind::Mouse));
         found.sort_by_key(|device| device.kind);
 
-        let logitech = others::known(logitech.read(), "KEYBOARD");
-        let found = found.into_iter().filter_map(|device| {
-            let label = if device.kind == Kind::Headset { "HEADSET" } else { "KEYBOARD" };
-            others::known(device.status, label)
-        });
-        logitech.into_iter().chain(found).collect()
+        let logitech = others::known(Kind::Keyboard, logitech.read());
+        logitech.into_iter().chain(found.into_iter().filter_map(|d| others::known(d.kind, d.status))).collect()
     }
 }

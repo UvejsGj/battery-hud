@@ -1,5 +1,6 @@
 use crate::{charging, level};
-use battery_hud::model::{DeviceId, DeviceStatus, Level, PodsStatus};
+use battery_hud::display::{Entry, Page};
+use battery_hud::model::{DeviceId, DeviceStatus, Kind, Level, Other, PodsStatus};
 use battery_hud::settings::Settings;
 use battery_hud::updater::{Display, Event, Mouse, Options, Updater};
 use std::sync::{Arc, Mutex, mpsc};
@@ -40,8 +41,8 @@ impl FakeScreen {
 }
 
 impl Display for FakeScreen {
-    fn show(&mut self, lines: &[String; 2]) -> bool {
-        self.0.lock().unwrap().push(lines.clone());
+    fn show(&mut self, page: &Page) -> bool {
+        self.0.lock().unwrap().push([0, 1].map(|n| page.entries.get(n).map(|e| e.to_string()).unwrap_or_default()));
         false // GG being away must not change anything
     }
 }
@@ -61,8 +62,12 @@ fn pods(left: u8, at: Instant) -> Event {
     Event::Pods(PodsStatus { left: level(left), right: level(80), case: level(100), at })
 }
 
-fn device(name: &str, percent: u8) -> DeviceStatus {
-    DeviceStatus { level: level(percent), name: Some(name.into()) }
+fn device(name: &str, percent: u8) -> Other {
+    Other { kind: Kind::Keyboard, status: DeviceStatus { level: level(percent), name: Some(name.into()) } }
+}
+
+fn names(entries: &[Entry]) -> Vec<&str> {
+    entries.iter().map(Entry::name).collect()
 }
 
 fn secs(seconds: u64) -> Duration { Duration::from_secs(seconds) }
@@ -102,7 +107,7 @@ fn old_pods_values_disappear() {
     updater.tick(start);
     updater.handle([pods(70, start)], start);
     updater.tick(start + secs(121));
-    assert_eq!(screen.shown().iter().map(|l| l[1].as_str()).collect::<Vec<_>>(), ["", "L70 R80 C100", ""]);
+    assert_eq!(screen.shown().iter().map(|l| l[1].as_str()).collect::<Vec<_>>(), ["", "AirPods left 70%, right 80%, case 100%", ""]);
 }
 
 #[test]
@@ -112,7 +117,7 @@ fn mouse_change_is_read_and_shown_at_once() {
     updater.tick(start);
     mouse.set(charging(83));
     updater.handle([Event::Mouse], start + secs(1));
-    assert_eq!(screen.shown()[1][0], "MOUSE 83%+");
+    assert_eq!(screen.shown()[1][0], "MOUSE 83%, charging");
 }
 
 #[test]
@@ -158,9 +163,9 @@ fn a_change_of_the_mouse_goes_back_to_the_first_page() {
     updater.tick(start + secs(5));
     mouse.set(charging(82));
     updater.handle([Event::Mouse], start + secs(6));
-    assert_eq!(screen.shown()[2], ["MOUSE 82%+", "G915 60%"]);
+    assert_eq!(screen.shown()[2], ["MOUSE 82%, charging", "G915 60%"]);
     updater.tick(start + secs(10)); // the first page also gets its full time
-    assert_eq!(screen.shown()[3][0], "MOUSE 82%+");
+    assert_eq!(screen.shown()[3][0], "MOUSE 82%, charging");
     updater.tick(start + secs(11));
     assert_eq!(screen.shown()[4][0], "HEADSET 45%");
 }
@@ -171,7 +176,7 @@ fn burst_of_changes_is_handled_once() {
     let now = Instant::now();
     updater.handle([Event::Mouse, pods(60, now), Event::Mouse, pods(70, now), Event::Mouse], now);
     assert_eq!(mouse.reads(), 1);
-    assert_eq!(screen.shown(), [["MOUSE 82%", "L70 R80 C100"]]);
+    assert_eq!(screen.shown(), [["MOUSE 82%", "AirPods left 70%, right 80%, case 100%"]]);
 }
 
 /// AirPods repeat their signal several times a second.
@@ -185,7 +190,7 @@ fn pods_are_shown_at_once_but_only_when_something_changed() {
     }
     updater.handle([pods(60, start)], start);
     let seconds: Vec<_> = screen.shown().iter().map(|l| l[1].clone()).collect();
-    assert_eq!(seconds, ["", "L70 R80 C100", "L60 R80 C100"]);
+    assert_eq!(seconds, ["", "AirPods left 70%, right 80%, case 100%", "AirPods left 60%, right 80%, case 100%"]);
     assert_eq!(mouse.reads(), 1);
 }
 
@@ -194,14 +199,14 @@ fn running_updater_reacts_without_waiting_for_the_timer() {
     let (mouse, screen, updater) = setup(3600);
     let (sender, events) = mpsc::channel();
     let (told, tooltips) = mpsc::channel();
-    let running = std::thread::spawn(move || updater.run(events, move |report| told.send((report.entries, report.reached)).unwrap()));
+    let running = std::thread::spawn(move || updater.run(events, move |report| told.send((report.shown[0].to_string(), report.reached)).unwrap()));
 
     let wait = Duration::from_secs(5);
-    let (lines, reached) = tooltips.recv_timeout(wait).unwrap();
-    assert_eq!((lines[0].as_str(), reached), ("MOUSE 82%", false));
+    let (line, reached) = tooltips.recv_timeout(wait).unwrap();
+    assert_eq!((line.as_str(), reached), ("MOUSE 82%", false));
     mouse.set(charging(83));
     sender.send(Event::Mouse).unwrap();
-    assert_eq!(tooltips.recv_timeout(wait).unwrap().0[0], "MOUSE 83%+");
+    assert_eq!(tooltips.recv_timeout(wait).unwrap().0, "MOUSE 83%, charging");
 
     drop(sender);
     running.join().unwrap();
@@ -246,8 +251,9 @@ fn hidden_devices_are_left_out_at_once_and_come_back() {
     let start = Instant::now();
     updater.handle([Event::Mouse, Event::Others(vec![device("G915", 60), device("HEADSET", 45)])], start);
     assert!(updater.handle([options(|s| s.hidden_devices = vec!["MOUSE".into(), "G915".into()])], start));
-    assert_eq!(updater.report(start).entries, ["HEADSET 45%"]);
-    assert_eq!(updater.report(start).devices, ["MOUSE", "G915", "HEADSET"], "the menu has to list them still");
+    assert_eq!(names(&updater.report(start).shown), ["HEADSET"]);
+    assert_eq!(names(&updater.report(start).all), ["MOUSE", "G915", "HEADSET"], "the panel shows them still");
+    assert_eq!(updater.report(start).names, ["MOUSE", "G915", "HEADSET"], "the menu has to list them still");
     updater.handle([options(|_| {})], start);
     let first = ["MOUSE 82%", "G915 60%"].map(String::from);
     assert_eq!(screen.shown(), [first.clone(), ["HEADSET 45%", ""].map(String::from), first]);
@@ -279,7 +285,7 @@ fn devices_that_went_away_stay_in_the_menu() {
     updater.handle([Event::Mouse, Event::Others(vec![device("G915", 60)]), pods(70, start)], start);
     updater.report(start);
     updater.handle([Event::Others(Vec::new())], start + secs(200));
-    assert_eq!(updater.report(start + secs(200)).devices, ["MOUSE", "G915", "AirPods"]);
+    assert_eq!(updater.report(start + secs(200)).names, ["MOUSE", "G915", "AirPods"]);
 }
 
 #[test]
@@ -310,8 +316,35 @@ fn a_mouse_is_not_listed_twice_once_its_name_is_known() {
     let (mouse, _, mut updater) = setup(5);
     let now = Instant::now();
     updater.tick(now);
-    assert_eq!(updater.report(now).devices, ["MOUSE"]);
+    assert_eq!(updater.report(now).names, ["MOUSE"]);
     *mouse.1.lock().unwrap() = Some("G502 X PLUS".into());
     updater.handle([Event::Mouse], now);
-    assert_eq!(updater.report(now).devices, ["G502 X PLUS"]);
+    assert_eq!(updater.report(now).names, ["G502 X PLUS"]);
+}
+
+/// The panel draws the same page as the keyboard.
+#[test]
+fn the_report_has_the_page_that_is_on_the_screen() {
+    let (_, _, mut updater) = setup(5);
+    let start = Instant::now();
+    updater.handle([Event::Mouse, Event::Others(vec![device("G915", 60)]), pods(70, start)], start);
+    let first = updater.report(start).page;
+    assert_eq!((names(&first.entries), first.number, first.count, first.low_battery), (vec!["MOUSE", "G915"], 0, 2, 20));
+    updater.tick(start + secs(5));
+    let second = updater.report(start + secs(5)).page;
+    assert_eq!((names(&second.entries), second.number, second.count), (vec!["AirPods"], 1, 2));
+    updater.tick(start + secs(10));
+    assert_eq!(updater.report(start + secs(10)).page, first);
+}
+
+/// The page with the last device went away with it.
+#[test]
+fn the_page_exists_when_devices_go_away() {
+    let (_, _, mut updater) = setup(5);
+    let start = Instant::now();
+    updater.handle([Event::Mouse, Event::Others(vec![device("G915", 60), device("HEADSET", 45)])], start);
+    updater.tick(start + secs(5));
+    updater.handle([Event::Others(vec![device("G915", 60)])], start + secs(6));
+    let page = updater.report(start + secs(6)).page;
+    assert_eq!((names(&page.entries), page.number, page.count), (vec!["MOUSE", "G915"], 0, 1));
 }

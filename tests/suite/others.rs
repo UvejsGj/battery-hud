@@ -1,12 +1,12 @@
 use crate::level;
-use battery_hud::model::{DeviceStatus, Level};
+use battery_hud::model::{DeviceStatus, Kind, Level, Other};
 use battery_hud::others::{known, watch};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-fn keyboard(percent: u8) -> DeviceStatus {
-    DeviceStatus { level: level(percent), name: Some("G915".into()) }
+fn keyboard(percent: u8) -> Other {
+    Other { kind: Kind::Keyboard, status: DeviceStatus { level: level(percent), name: Some("G915".into()) } }
 }
 
 #[test]
@@ -38,9 +38,7 @@ fn only_changes_are_passed_on_and_waking_reads_at_once() {
 }
 
 #[test]
-fn device_without_a_level_is_left_out_and_one_without_a_name_gets_a_label() {
-    assert_eq!(known(DeviceStatus { level: Level::UNKNOWN, name: Some("G915".into()) }, "KEYBOARD"), None);
-    let nameless = DeviceStatus { level: level(60), name: None };
-    assert_eq!(known(nameless, "KEYBOARD").unwrap().name.as_deref(), Some("KEYBOARD"));
-    assert_eq!(known(keyboard(60), "KEYBOARD"), Some(keyboard(60)));
+fn device_without_a_level_is_left_out() {
+    assert_eq!(known(Kind::Keyboard, DeviceStatus { level: Level::UNKNOWN, name: Some("G915".into()) }), None);
+    assert_eq!(known(Kind::Keyboard, keyboard(60).status), Some(keyboard(60)));
 }

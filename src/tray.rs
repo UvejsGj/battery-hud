@@ -1,10 +1,15 @@
-//! The icon near the clock, with its tooltip and menu.
+//! The icon near the clock, with its tooltip and menu. A click on it opens the panel.
 
+use crate::display;
+use crate::flyout::{self, Content};
 use crate::menu::{Action, Item, Menu, Update};
 use crate::model::DeviceId;
 use crate::motion;
+use crate::panel::{self, Colors, Measure, Screen, View};
 use crate::settings::{Change, Settings};
 use crate::startup::Autostart;
+use crate::updater::Report;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -15,20 +20,20 @@ use windows::core::{HSTRING, PCWSTR, Result, w};
 
 const NAME: PCWSTR = w!("Battery HUD");
 /// build.rs puts the icons into the program under these numbers.
-const ICON: PCWSTR = PCWSTR(1 as _);
-const ICON_LOW: PCWSTR = PCWSTR(2 as _);
+pub const ICON: PCWSTR = PCWSTR(1 as _);
+pub const ICON_LOW: PCWSTR = PCWSTR(2 as _);
 const ICON_CLICKED: u32 = WM_APP;
-const ICON_CHANGED: u32 = WM_APP + 1;
+const CHANGED: u32 = WM_APP + 1;
 
 /// What the tray calls.
 pub struct Handlers {
-    /// For the Refresh menu item, and whenever a device is plugged in or removed.
+    /// For the Refresh button, and whenever a device is plugged in or removed.
     pub refresh: Box<dyn Fn() + Send + Sync>,
     /// Gets the mouse in use, about once a second.
     pub mouse_used: Box<dyn Fn(DeviceId) + Send + Sync>,
     /// The user wants the version that `set_update` offers.
     pub update: Box<dyn Fn() + Send + Sync>,
-    /// The user chose something in the menu that has to be saved. Returns the settings with it.
+    /// The user chose something that has to be saved. Returns the settings with it.
     pub change: Box<dyn Fn(&Change) -> Changed + Send + Sync>,
 }
 
@@ -39,8 +44,10 @@ struct State {
     handlers: Handlers,
     autostart: Autostart,
     menu: Mutex<Menu>,
-    /// The tooltip, and whether a battery is low.
-    shown: Mutex<(String, bool)>,
+    /// Empty until the devices were read for the first time.
+    report: Mutex<Report>,
+    /// Whether the panel was open when a click on the icon began, which closes it.
+    was_open: AtomicBool,
     icon: isize,
     icon_low: isize,
     taskbar_created: u32,
@@ -48,7 +55,7 @@ struct State {
 
 impl State {
     fn current_icon(&self) -> HICON {
-        let low = self.shown.lock().unwrap().1;
+        let low = self.report.lock().unwrap().low;
         HICON(if low { self.icon_low } else { self.icon } as _)
     }
 }
@@ -72,7 +79,8 @@ impl Tray {
                 handlers,
                 autostart,
                 menu: Mutex::new(Menu { settings, devices: Vec::new(), update: Update::None }),
-                shown: Mutex::new(("Battery HUD".into(), false)),
+                report: Mutex::default(),
+                was_open: AtomicBool::new(false),
                 icon: load(ICON)?.0 as isize,
                 icon_low: load(ICON_LOW)?.0 as isize,
                 taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
@@ -96,22 +104,26 @@ impl Tray {
         }
     }
 
-    /// `low` turns the icon red. The menu lists the `devices`.
-    pub fn show(&self, tooltip: String, low: bool, devices: Vec<String>) {
+    pub fn show(&self, report: Report) {
         if let Some(state) = STATE.get() {
-            state.menu.lock().unwrap().devices = devices;
-            *state.shown.lock().unwrap() = (tooltip, low);
-            let _ = unsafe { PostMessageW(Some(self.0), ICON_CHANGED, WPARAM(0), LPARAM(0)) };
+            state.menu.lock().unwrap().devices = report.names.clone();
+            *state.report.lock().unwrap() = report;
+            self.changed();
         }
     }
 
     pub fn set_update(&self, update: Update) {
         if let Some(state) = STATE.get() {
             state.menu.lock().unwrap().update = update;
+            self.changed();
         }
     }
 
-    /// Shows a notification. A click on it opens the menu.
+    fn changed(&self) {
+        let _ = unsafe { PostMessageW(Some(self.0), CHANGED, WPARAM(0), LPARAM(0)) };
+    }
+
+    /// Shows a notification. A click on it opens the panel.
     pub fn notify(&self, title: &str, text: &str) {
         let Some(state) = STATE.get() else { return };
         let mut icon = icon_data(self.0);
@@ -147,23 +159,27 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM
     let state = STATE.get().expect("set before the window is created");
     unsafe {
         match message {
-            ICON_CLICKED if !matches!(l.0 as u32, WM_RBUTTONUP | NIN_BALLOONUSERCLICK) => {}
-            ICON_CLICKED => match choose_from_menu(window, state) {
-                None => {}
-                Some(Action::Refresh) => (state.handlers.refresh)(),
-                Some(Action::Update) => (state.handlers.update)(),
-                Some(Action::Change(change)) => match (state.handlers.change)(&change) {
-                    Ok(settings) => state.menu.lock().unwrap().settings = settings,
-                    Err(error) => show_error(&format!("This was not changed.\n\n{error}")),
-                },
-                Some(Action::Autostart) => {
-                    if let Err(error) = state.autostart.set(!state.autostart.is_on()) {
-                        show_error(&format!("Windows did not save this setting.\n\n{error}"));
+            ICON_CLICKED => match l.0 as u32 {
+                WM_LBUTTONDOWN => state.was_open.store(flyout::is_open(), Ordering::Relaxed),
+                // The first of the two clicks opened the panel.
+                WM_LBUTTONDBLCLK => state.was_open.store(false, Ordering::Relaxed),
+                WM_LBUTTONUP if state.was_open.load(Ordering::Relaxed) => flyout::close(),
+                WM_LBUTTONUP | NIN_BALLOONUSERCLICK => {
+                    if let Err(error) = flyout::open(window, Content { view, act }) {
+                        show_error(&format!("The panel does not open. Right-click the icon instead.\n\n{error}"));
                     }
                 }
-                Some(Action::Exit) => _ = DestroyWindow(window),
+                WM_RBUTTONUP => {
+                    if let Some(action) = choose_from_menu(window, state) {
+                        act(window, action);
+                    }
+                }
+                _ => {}
             },
-            ICON_CHANGED => show_icon(window, NIM_MODIFY),
+            CHANGED => {
+                show_icon(window, NIM_MODIFY);
+                flyout::refresh();
+            }
             WM_DEVICECHANGE => {
                 (state.handlers.refresh)();
                 return LRESULT(1);
@@ -187,15 +203,47 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM
     LRESULT(0)
 }
 
+/// What the panel shows.
+fn view(screen: Screen, colors: &Colors, measure: Measure) -> View {
+    let state = STATE.get().expect("set before the window is created");
+    let (menu, report) = (state.menu.lock().unwrap(), state.report.lock().unwrap());
+    panel::view(screen, &menu, &report, state.autostart.is_on(), colors, measure)
+}
+
+/// Does what the user chose in the panel or in the menu.
+fn act(window: HWND, action: Action) {
+    let state = STATE.get().expect("set before the window is created");
+    match action {
+        Action::Refresh => (state.handlers.refresh)(),
+        Action::Update => (state.handlers.update)(),
+        Action::Change(change) => match (state.handlers.change)(&change) {
+            Ok(settings) => state.menu.lock().unwrap().settings = settings,
+            Err(error) => show_error(&format!("This was not changed.\n\n{error}")),
+        },
+        Action::Autostart => {
+            if let Err(error) = state.autostart.set(!state.autostart.is_on()) {
+                show_error(&format!("Windows did not save this setting.\n\n{error}"));
+            }
+        }
+        // The panel belongs to this window and goes with it.
+        Action::Exit => _ = unsafe { DestroyWindow(window) },
+    }
+    flyout::refresh();
+}
+
 fn show_icon(window: HWND, action: NOTIFY_ICON_MESSAGE) {
     let Some(state) = STATE.get() else { return };
     let mut icon = icon_data(window);
     icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     icon.uCallbackMessage = ICON_CLICKED;
     icon.hIcon = state.current_icon();
-    copy(&state.shown.lock().unwrap().0, &mut icon.szTip);
+    copy(&tooltip(&state.report.lock().unwrap()), &mut icon.szTip);
     // No lock may last until here: Windows can call the window procedure again while it waits for the taskbar.
     let _ = unsafe { Shell_NotifyIconW(action, &icon) };
+}
+
+fn tooltip(report: &Report) -> String {
+    if report.all.is_empty() { "Battery HUD".into() } else { display::tooltip(&report.shown, report.reached) }
 }
 
 fn icon_data(window: HWND) -> NOTIFYICONDATAW {

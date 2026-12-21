@@ -1,10 +1,14 @@
 use crate::{charging, level};
 use battery_hud::display::Entry;
 use battery_hud::low_battery::LowBattery;
-use battery_hud::model::Level;
+use battery_hud::model::{Kind, Level};
+
+fn entry(name: &str, level: Level) -> Entry {
+    Entry { kind: Kind::Mouse, name: Some(name.into()), level, parts: None }
+}
 
 fn mouse(level: Level) -> Vec<Entry> {
-    vec![Entry { name: Some("G502".into()), text: String::new(), level }]
+    vec![entry("G502", level)]
 }
 
 /// Whether something is low and who is warned about, after each of these levels.
@@ -45,7 +49,7 @@ fn zero_switches_the_warning_off() {
 
 #[test]
 fn every_device_gets_its_own_warning() {
-    let entry = |name: &str, percent| Entry { name: Some(name.into()), text: String::new(), level: level(percent) };
+    let entry = |name: &str, percent| entry(name, level(percent));
     let mut low = LowBattery::default();
     assert_eq!(low.check(&[entry("A", 10), entry("B", 60)], 20).1, [("A".to_string(), 10)]);
     assert_eq!(low.check(&[entry("B", 9)], 20).1, [("B".to_string(), 9)]);

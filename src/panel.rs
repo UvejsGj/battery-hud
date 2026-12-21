@@ -1,0 +1,527 @@
+//! What is in the panel that opens near the clock. `flyout` shows it and passes on the clicks.
+
+use crate::display::{self, Entry};
+use crate::menu::{Action, LOW_BATTERY, Menu, PAGE_SECONDS, Update, numbers, percent};
+use crate::model::{Kind, Level};
+use crate::paint::Icon;
+use crate::picture::{self, Picture};
+use crate::settings::{Change, Settings};
+use crate::updater::Report;
+
+/// All sizes are for a screen without scaling.
+pub const WIDTH: f32 = 360.0;
+const LEFT: f32 = 16.0;
+const INNER: f32 = WIDTH - 2.0 * LEFT;
+const GAP: f32 = 12.0;
+
+/// Where the text and the bar of a device begin and end.
+const TEXT: f32 = LEFT + 46.0;
+const TEXT_END: f32 = LEFT + 278.0;
+
+/// The two pages of the panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Screen {
+    #[default]
+    Devices,
+    Settings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Area {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Area {
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        (self.x..self.x + self.width).contains(&x) && (self.y..self.y + self.height).contains(&y)
+    }
+}
+
+fn area(x: f32, y: f32, width: f32, height: f32) -> Area {
+    Area { x, y, width, height }
+}
+
+/// Red, green and blue in the lower bytes. The highest one is 0xff unless something shines through.
+pub type Color = u32;
+
+#[derive(Debug, PartialEq)]
+pub struct Colors {
+    pub panel: Color,
+    pub card: Color,
+    pub border: Color,
+    pub line: Color,
+    pub control: Color,
+    pub text: Color,
+    /// For text that matters less.
+    pub text2: Color,
+    /// The empty part of a battery.
+    pub track: Color,
+    pub ok: Color,
+    pub ok_soft: Color,
+    pub low: Color,
+    /// For text on `ok`.
+    pub on_accent: Color,
+    /// Goes over a button that the mouse points at.
+    pub hover: Color,
+}
+
+impl Colors {
+    pub const LIGHT: Colors = Colors {
+        panel: 0xfff3_f3f3,
+        card: 0xffff_ffff,
+        border: 0x0f00_0000,
+        line: 0xffe5_e5e5,
+        control: 0xfffb_fbfb,
+        text: 0xff1a_1a1a,
+        text2: 0xff5c_5c5c,
+        track: 0xffe1_e6e4,
+        ok: 0xff0e_7458,
+        ok_soft: 0xffdd_efe9,
+        low: 0xffc4_2b1c,
+        on_accent: 0xffff_ffff,
+        hover: 0x0f00_0000,
+    };
+    pub const DARK: Colors = Colors {
+        panel: 0xff20_2020,
+        card: 0xff2d_2d2d,
+        border: 0x12ff_ffff,
+        line: 0xff1a_1a1a,
+        control: 0xff37_3737,
+        text: 0xffff_ffff,
+        text2: 0xffc7_c7c7,
+        track: 0xff45_4b49,
+        ok: 0xff4c_c29c,
+        ok_soft: 0xff1c_3a31,
+        low: 0xffff_8a7a,
+        on_accent: 0xff06_251c,
+        hover: 0x14ff_ffff,
+    };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Font {
+    Title,
+    Strong,
+    Normal,
+    Small,
+}
+
+impl Font {
+    pub fn size(self) -> f32 {
+        match self {
+            Font::Title => 14.0,
+            Font::Strong | Font::Normal => 13.0,
+            Font::Small => 11.5,
+        }
+    }
+
+    pub fn is_bold(self) -> bool {
+        matches!(self, Font::Title | Font::Strong)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Debug)]
+pub enum Shape {
+    Fill { area: Area, radius: f32, color: Color },
+    /// The edge of a box.
+    Border { area: Area, radius: f32, color: Color },
+    Line { x: f32, y: f32, width: f32, color: Color },
+    Icon { icon: Icon, area: Area, color: Color },
+    Picture { area: Area, picture: Box<Picture>, color: Color },
+    /// `low` makes it red.
+    Logo { area: Area, low: bool },
+    /// In the middle of `area` from top to bottom, or from its top on if it can `wrap`.
+    Text { text: String, area: Area, font: Font, color: Color, align: Align, wrap: bool },
+}
+
+/// What a click in the panel does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Click {
+    Open(Screen),
+    Do(Action),
+}
+
+#[derive(Debug)]
+pub struct Button {
+    pub area: Area,
+    pub radius: f32,
+    pub click: Click,
+}
+
+#[derive(Debug)]
+pub struct View {
+    pub height: f32,
+    /// From the lowest to the highest one.
+    pub shapes: Vec<Shape>,
+    /// From top to bottom.
+    pub buttons: Vec<Button>,
+}
+
+impl View {
+    pub fn button(&self, click: &Click) -> Option<&Button> {
+        self.buttons.iter().find(|button| button.click == *click)
+    }
+
+    /// What a click at this place does.
+    pub fn click_at(&self, x: f32, y: f32) -> Option<&Click> {
+        self.buttons.iter().find(|button| button.area.contains(x, y)).map(|button| &button.click)
+    }
+
+    /// The button after or before this one. After the last one comes the first one.
+    pub fn next(&self, click: Option<&Click>, forward: bool) -> Option<&Click> {
+        let count = self.buttons.len();
+        let at = click.and_then(|click| self.buttons.iter().position(|button| button.click == *click));
+        let next = match (at, forward) {
+            (Some(at), true) => (at + 1) % count,
+            (Some(at), false) => (at + count - 1) % count,
+            (None, true) => 0,
+            (None, false) => count.saturating_sub(1),
+        };
+        self.buttons.get(next).map(|button| &button.click)
+    }
+}
+
+/// Tells how wide a text is.
+pub type Measure<'a> = &'a dyn Fn(&str, Font) -> f32;
+
+pub fn view(
+    screen: Screen,
+    menu: &Menu,
+    report: &Report,
+    autostart: bool,
+    colors: &Colors,
+    measure: Measure,
+) -> View {
+    let mut view = Builder { colors, measure, y: GAP, shapes: Vec::new(), buttons: Vec::new() };
+    match screen {
+        Screen::Devices => view.devices(menu, report),
+        Screen::Settings => view.settings(&menu.settings, autostart),
+    }
+    View { height: view.y - GAP + LEFT, shapes: view.shapes, buttons: view.buttons }
+}
+
+/// Everything goes below what is there already. Every block leaves a gap after itself.
+struct Builder<'a> {
+    colors: &'a Colors,
+    measure: Measure<'a>,
+    y: f32,
+    shapes: Vec<Shape>,
+    buttons: Vec<Button>,
+}
+
+impl Builder<'_> {
+    fn devices(&mut self, menu: &Menu, report: &Report) {
+        let y = self.y;
+        self.shapes.push(Shape::Logo { area: area(LEFT, y + 6.0, 20.0, 20.0), low: report.low });
+        self.text("Battery HUD", area(LEFT + 26.0, y, 220.0, 32.0), Font::Title, self.colors.text, Align::Left);
+        self.icon_button(Icon::Refresh, LEFT + 258.0, y, self.colors.text, Click::Do(Action::Refresh));
+        self.icon_button(Icon::Settings, LEFT + 296.0, y, self.colors.text, Click::Open(Screen::Settings));
+        self.y += 32.0 + GAP;
+
+        match &menu.update {
+            Update::None => {}
+            Update::Available(version) => self.update(&ready(version), true),
+            Update::Installing => self.update("Updating...", false),
+        }
+
+        if report.all.iter().all(|entry| entry.name.is_none()) {
+            let help = "Switch your mouse on, or check that its receiver is plugged in.";
+            return self.message("No devices found yet", help);
+        }
+        if report.reached {
+            self.keyboard(report);
+        } else {
+            let help = "You still see your batteries here. Plug the keyboard in to see them there too.";
+            self.message("No keyboard with a screen found", help);
+        }
+
+        let hidden = |entry: &Entry| menu.settings.hidden_devices.iter().any(|name| name == entry.name());
+        let height = |entry: &Entry| if entry.parts.is_some() && !hidden(entry) { 74.0 } else { 56.0 };
+        let rows: Vec<f32> = report.all.iter().map(height).collect();
+        self.card(&rows);
+        for (entry, height) in report.all.iter().zip(rows) {
+            self.device(entry, height, hidden(entry), menu.settings.low_battery_percent);
+        }
+        self.y += GAP;
+    }
+
+    fn update(&mut self, text: &str, can_be_chosen: bool) {
+        let (y, colors) = (self.y, self.colors);
+        self.fill(area(LEFT, y, INNER, 46.0), 8.0, colors.ok_soft);
+        self.icon(Icon::Download, area(LEFT + 12.0, y + 13.0, 20.0, 20.0), colors.ok);
+        self.text(text, area(LEFT + 42.0, y + 8.0, 190.0, 30.0), Font::Strong, colors.text, Align::Left);
+        if can_be_chosen {
+            let button = area(LEFT + 245.0, y + 8.0, 75.0, 30.0);
+            self.fill(button, 4.0, colors.ok);
+            self.text("Update", button, Font::Strong, colors.on_accent, Align::Center);
+            self.button(button, 4.0, Click::Do(Action::Update));
+        }
+        self.y += 46.0 + GAP;
+    }
+
+    /// The part of the keyboard with the screen, and below what is on it.
+    fn keyboard(&mut self, report: &Report) {
+        const KEYS: Color = 0xff33_3837;
+        let y = self.y;
+        self.fill(area(LEFT, y, INNER, 104.0), 8.0, 0xff13_1615);
+        self.fill(area(LEFT + 8.0, y + 8.0, 268.0, 88.0), 5.0, 0xff05_080a);
+        let picture = Box::new(picture::draw(&report.page));
+        let place = area(LEFT + 14.0, y + 12.0, 256.0, 80.0);
+        self.shapes.push(Shape::Picture { area: place, picture, color: 0xffdc_ebf2 });
+        self.fill(area(LEFT + 292.0, y + 10.0, 20.0, 52.0), 5.0, KEYS);
+        for ridge in 0..7 {
+            self.fill(area(LEFT + 295.0, y + 15.0 + 6.5 * ridge as f32, 14.0, 2.0), 1.0, 0xff5c_6361);
+        }
+        self.fill(area(LEFT + 292.0, y + 74.0, 20.0, 20.0), 6.0, KEYS);
+
+        let page = &report.page;
+        let caption = if report.shown.is_empty() {
+            "All devices are hidden".into()
+        } else if page.count > 1 {
+            let next: Vec<&str> = display::page(&report.shown, page.number + 1).iter().map(Entry::name).collect();
+            format!("On your keyboard now. Next: {}", next.join(", "))
+        } else {
+            "On your keyboard now".into()
+        };
+        self.text(&caption, area(LEFT, y + 110.0, INNER, 16.0), Font::Small, self.colors.text2, Align::Left);
+        self.y += 126.0 + GAP;
+    }
+
+    fn message(&mut self, title: &str, help: &str) {
+        self.card(&[92.0]);
+        let y = self.y;
+        self.text(title, area(LEFT + 17.0, y + 16.0, 294.0, 18.0), Font::Strong, self.colors.text, Align::Left);
+        self.shapes.push(Shape::Text {
+            text: help.into(),
+            area: area(LEFT + 17.0, y + 38.0, 294.0, 38.0),
+            font: Font::Normal,
+            color: self.colors.text2,
+            align: Align::Left,
+            wrap: true,
+        });
+        self.y += 93.0 + GAP;
+    }
+
+    fn device(&mut self, entry: &Entry, height: f32, hidden: bool, low_battery: u8) {
+        let (y, colors) = (self.y, self.colors);
+        let icon = match entry.kind {
+            Kind::Mouse => Icon::Mouse,
+            Kind::Keyboard => Icon::Keyboard,
+            Kind::Headset => Icon::Headset,
+            Kind::Earbuds => Icon::Earbuds,
+        };
+        let color = if hidden { colors.text2 } else { colors.text };
+        self.icon(icon, area(LEFT + 12.0, y + height / 2.0 - 11.0, 22.0, 22.0), color);
+        let eye = if hidden { Icon::EyeOff } else { Icon::Eye };
+        let click = Click::Do(Action::Change(Change::ShowDevice(entry.name().into())));
+        self.icon_button(eye, LEFT + 290.0, y + height / 2.0 - 16.0, colors.text2, click);
+
+        let mut end = TEXT_END;
+        let mut line = area(TEXT, y + 11.0, 0.0, 20.0);
+        if hidden {
+            line.y = y + 18.0;
+            end = self.text_before(end, line.y, "Not on the keyboard", Font::Small, colors.text2);
+        } else if let Some([left, right, case]) = entry.parts {
+            const WIDTH: f32 = (TEXT_END - TEXT - 2.0 * 12.0) / 3.0;
+            // The keyboard does not warn about the case either.
+            let limits = [low_battery, low_battery, 0];
+            for (index, (name, level)) in [("Left", left), ("Right", right), ("Case", case)].into_iter().enumerate() {
+                let x = TEXT + index as f32 * (WIDTH + 12.0);
+                let low = level.is_low(limits[index]);
+                self.bar(area(x, y + 36.0, WIDTH, 6.0), level, low);
+                let color = if low { colors.low } else { colors.text };
+                let mut start = self.text_before(x + WIDTH, y + 45.0, &text(level), Font::Small, color);
+                if level.charging {
+                    start -= 11.0;
+                    self.icon(Icon::Bolt, area(start, y + 50.0, 10.0, 10.0), colors.ok);
+                }
+                let place = area(x, y + 45.0, start - x, 20.0);
+                self.text(name, place, Font::Small, colors.text2, Align::Left);
+            }
+        } else {
+            let low = entry.level.is_low(low_battery);
+            self.bar(area(TEXT, y + 38.0, TEXT_END - TEXT, 6.0), entry.level, low);
+            let color = if low { colors.low } else { colors.text };
+            end = self.text_before(end, line.y, &text(entry.level), Font::Title, color) - 6.0;
+            if low {
+                end = self.text_before(end, line.y, "Low", Font::Small, colors.low);
+            } else if entry.level.charging {
+                end = self.text_before(end, line.y, "Charging", Font::Small, colors.text2) - 20.0;
+                self.icon(Icon::Bolt, area(end, line.y + 3.0, 14.0, 14.0), colors.ok);
+            }
+        }
+        line.width = end - 8.0 - TEXT;
+        self.text(entry.name(), line, Font::Strong, color, Align::Left);
+        self.y += height + 1.0;
+    }
+
+    fn bar(&mut self, place: Area, level: Level, low: bool) {
+        self.fill(place, 3.0, self.colors.track);
+        if let Some(percent) = level.percent {
+            // Never shorter than its round ends.
+            let width = (place.width * f32::from(percent.min(100)) / 100.0).max(place.height);
+            self.fill(Area { width, ..place }, 3.0, if low { self.colors.low } else { self.colors.ok });
+        }
+    }
+
+    fn settings(&mut self, settings: &Settings, autostart: bool) {
+        let colors = self.colors;
+        self.icon_button(Icon::Back, LEFT, self.y, colors.text, Click::Open(Screen::Devices));
+        self.text("Settings", area(LEFT + 40.0, self.y, 280.0, 32.0), Font::Title, colors.text, Align::Left);
+        self.y += 32.0 + GAP;
+
+        self.card(&[105.0, 105.0]);
+        self.choices(
+            ("Switch devices every", "If you have more than two"),
+            numbers(PAGE_SECONDS, settings.page_seconds),
+            settings.page_seconds,
+            |seconds| format!("{seconds} s"),
+            Change::PageSeconds,
+        );
+        self.choices(
+            ("Low battery warning", "Notifies you once, and turns the icon red"),
+            numbers(LOW_BATTERY, settings.low_battery_percent),
+            settings.low_battery_percent,
+            percent,
+            Change::LowBattery,
+        );
+        self.y += GAP;
+
+        self.card(&[40.0, 55.0]);
+        self.switch("Start with Windows", None, autostart, Action::Autostart);
+        let look = Action::Change(Change::CheckForUpdates);
+        self.switch("Look for updates", Some("Asks GitHub once a day"), settings.check_for_updates, look);
+        self.y += GAP;
+
+        let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
+        self.text(version, area(LEFT, self.y, 264.0, 32.0), Font::Small, colors.text2, Align::Left);
+        let exit = area(LEFT + INNER - 52.0, self.y, 52.0, 32.0);
+        self.fill(exit, 4.0, colors.control);
+        self.shapes.push(Shape::Border { area: exit, radius: 4.0, color: colors.border });
+        self.text("Exit", exit, Font::Normal, colors.text, Align::Center);
+        self.button(exit, 4.0, Click::Do(Action::Exit));
+        self.y += 32.0 + GAP;
+    }
+
+    fn choices<N: Copy + PartialEq>(
+        &mut self,
+        (title, help): (&str, &str),
+        choices: Vec<N>,
+        chosen: N,
+        text: fn(N) -> String,
+        change: fn(N) -> Change,
+    ) {
+        let (y, colors) = (self.y, self.colors);
+        self.text(title, area(LEFT + 13.0, y + 12.0, 302.0, 18.0), Font::Strong, colors.text, Align::Left);
+        self.text(help, area(LEFT + 13.0, y + 31.0, 302.0, 16.0), Font::Small, colors.text2, Align::Left);
+        let group = area(LEFT + 12.0, y + 57.0, 304.0, 36.0);
+        self.fill(group, 6.0, colors.panel);
+        self.shapes.push(Shape::Border { area: group, radius: 6.0, color: colors.border });
+        let width = (group.width - 6.0) / choices.len() as f32;
+        for (index, choice) in choices.into_iter().enumerate() {
+            let place = area(group.x + 3.0 + index as f32 * width, group.y + 3.0, width, 30.0);
+            let (font, color) = if choice == chosen {
+                self.fill(place, 4.0, colors.ok);
+                (Font::Strong, colors.on_accent)
+            } else {
+                (Font::Normal, colors.text)
+            };
+            self.text(&text(choice), place, font, color, Align::Center);
+            self.button(place, 4.0, Click::Do(Action::Change(change(choice))));
+        }
+        self.y += 106.0;
+    }
+
+    fn switch(&mut self, title: &str, help: Option<&str>, on: bool, action: Action) {
+        let (y, colors) = (self.y, self.colors);
+        let height = if help.is_some() { 55.0 } else { 40.0 };
+        self.text(title, area(LEFT + 13.0, y + 11.0, 250.0, 18.0), Font::Strong, colors.text, Align::Left);
+        if let Some(help) = help {
+            self.text(help, area(LEFT + 13.0, y + 30.0, 250.0, 16.0), Font::Small, colors.text2, Align::Left);
+        }
+        let place = area(LEFT + 276.0, y + height / 2.0 - 10.0, 40.0, 20.0);
+        self.fill(place, 10.0, if on { colors.ok } else { colors.control });
+        if !on {
+            self.shapes.push(Shape::Border { area: place, radius: 10.0, color: colors.text2 });
+        }
+        let knob = area(place.x + if on { 24.0 } else { 4.0 }, place.y + 4.0, 12.0, 12.0);
+        self.fill(knob, 6.0, if on { colors.on_accent } else { colors.text2 });
+        // The whole row can be clicked, without the edge of the card.
+        self.button(area(LEFT + 1.0, y, INNER - 2.0, height), 7.0, Click::Do(action));
+        self.y += height + 1.0;
+    }
+
+    /// A box for rows of these heights, with lines between them. The next row goes to `self.y`.
+    fn card(&mut self, rows: &[f32]) {
+        let card = area(LEFT, self.y, INNER, rows.iter().map(|row| row + 1.0).sum::<f32>() + 1.0);
+        self.fill(card, 8.0, self.colors.card);
+        self.shapes.push(Shape::Border { area: card, radius: 8.0, color: self.colors.border });
+        self.y += 1.0;
+        let mut y = self.y;
+        for row in &rows[..rows.len() - 1] {
+            y += row + 1.0;
+            let line = Shape::Line { x: LEFT + 1.0, y: y - 1.0, width: INNER - 2.0, color: self.colors.line };
+            self.shapes.push(line);
+        }
+    }
+
+    fn icon_button(&mut self, icon: Icon, x: f32, y: f32, color: Color, click: Click) {
+        self.icon(icon, area(x + 7.0, y + 7.0, 18.0, 18.0), color);
+        self.button(area(x, y, 32.0, 32.0), 4.0, click);
+    }
+
+    fn button(&mut self, area: Area, radius: f32, click: Click) {
+        self.buttons.push(Button { area, radius, click });
+    }
+
+    fn icon(&mut self, icon: Icon, area: Area, color: Color) {
+        self.shapes.push(Shape::Icon { icon, area, color });
+    }
+
+    fn fill(&mut self, area: Area, radius: f32, color: Color) {
+        self.shapes.push(Shape::Fill { area, radius, color });
+    }
+
+    fn text(&mut self, text: &str, area: Area, font: Font, color: Color, align: Align) {
+        self.shapes.push(Shape::Text { text: text.into(), area, font, color, align, wrap: false });
+    }
+
+    /// Ends at `end` and is 20 high. Returns where the text starts.
+    fn text_before(&mut self, end: f32, y: f32, text: &str, font: Font, color: Color) -> f32 {
+        let width = (self.measure)(text, font);
+        self.text(text, area(end - width, y, width, 20.0), font, color, Align::Right);
+        end - width
+    }
+}
+
+fn text(level: Level) -> String {
+    level.percent.map_or("--".into(), |percent| format!("{percent}%"))
+}
+
+/// Beta versions differ only in the last number.
+fn ready(version: &str) -> String {
+    match version.rsplit_once("-beta.") {
+        Some((_, beta)) => format!("Beta {beta} is ready"),
+        None => format!("Version {version} is ready"),
+    }
+}
+
+/// Where a window of this size goes: into the corner of the work area (left, top, right, bottom) that is nearest to
+/// the tray icon, some distance from its edges.
+pub fn place(work: [i32; 4], icon: (i32, i32), (width, height): (i32, i32), distance: i32) -> (i32, i32) {
+    let near = |start: i32, end: i32, icon: i32, size: i32| {
+        let at = if icon > (start + end) / 2 { end - distance - size } else { start + distance };
+        at.clamp(start, (end - size).max(start))
+    };
+    (near(work[0], work[2], icon.0, width), near(work[1], work[3], icon.1, height))
+}

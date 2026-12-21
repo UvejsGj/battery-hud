@@ -9,10 +9,12 @@ mod mice;
 mod motion;
 mod others;
 mod razer;
+mod self_update;
 mod settings;
 mod startup;
 mod steelseries;
 mod updater;
+mod web;
 
 use battery_hud::model::Level;
 

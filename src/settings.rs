@@ -8,6 +8,7 @@ pub struct Settings {
     pub page_seconds: u64,
     pub mouse_poll_seconds: u64,
     pub pods_stale_seconds: u64,
+    pub check_for_updates: bool,
     pub air_pods: AirPodsSettings,
 }
 
@@ -27,6 +28,7 @@ impl Default for Settings {
             page_seconds: 5,
             mouse_poll_seconds: 30,
             pods_stale_seconds: 120,
+            check_for_updates: true,
             air_pods: AirPodsSettings::default(),
         }
     }

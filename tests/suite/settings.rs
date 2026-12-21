@@ -13,6 +13,12 @@ fn missing_values_keep_their_defaults() {
     assert_eq!(settings.page_seconds, 5);
     assert_eq!(settings.air_pods.model_id, Some(0x2024));
     assert_eq!(settings.air_pods.min_rssi, -65);
+    assert!(settings.check_for_updates);
+}
+
+#[test]
+fn looking_for_updates_can_be_switched_off() {
+    assert!(!Settings::parse(r#"{ "CheckForUpdates": false }"#).unwrap().check_for_updates);
 }
 
 #[test]

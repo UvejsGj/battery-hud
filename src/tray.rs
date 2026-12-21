@@ -19,12 +19,24 @@ const TOOLTIP_CHANGED: u32 = WM_APP + 1;
 const REFRESH: usize = 1;
 const EXIT: usize = 2;
 const AUTOSTART: usize = 3;
+const UPDATE: usize = 4;
+
+/// What the menu says about a newer version of the app.
+#[derive(Clone)]
+pub enum Update {
+    None,
+    /// The name of the version.
+    Available(String),
+    Installing,
+}
 
 /// The window procedure is a plain function, so what it needs is kept here.
 struct State {
     on_refresh: Box<dyn Fn() + Send + Sync>,
     on_mouse_used: Box<dyn Fn(DeviceId) + Send + Sync>,
+    on_update: Box<dyn Fn() + Send + Sync>,
     autostart: Autostart,
+    update: Mutex<Update>,
     tooltip: Mutex<String>,
     icon: isize,
     taskbar_created: u32,
@@ -40,10 +52,12 @@ unsafe impl Send for Tray {}
 
 impl Tray {
     /// `on_refresh` is called for the Refresh menu item and whenever a device is plugged in or removed.
-    /// `on_mouse_used` gets the mouse in use, about once a second.
+    /// `on_mouse_used` gets the mouse in use, about once a second. `on_update` is called when the user wants the
+    /// version that `set_update` offers.
     pub fn new(
         on_refresh: impl Fn() + Send + Sync + 'static,
         on_mouse_used: impl Fn(DeviceId) + Send + Sync + 'static,
+        on_update: impl Fn() + Send + Sync + 'static,
         autostart: Autostart,
     ) -> Result<Self> {
         unsafe {
@@ -54,7 +68,9 @@ impl Tray {
             let state = State {
                 on_refresh: Box::new(on_refresh),
                 on_mouse_used: Box::new(on_mouse_used),
+                on_update: Box::new(on_update),
                 autostart,
+                update: Mutex::new(Update::None),
                 icon: icon.0 as isize,
                 tooltip: Mutex::new("Battery HUD".into()),
                 taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
@@ -85,6 +101,27 @@ impl Tray {
         }
     }
 
+    pub fn set_update(&self, update: Update) {
+        if let Some(state) = STATE.get() {
+            *state.update.lock().unwrap() = update;
+        }
+    }
+
+    /// Shows a notification. A click on it opens the menu.
+    pub fn notify(&self, title: &str, text: &str) {
+        let mut icon = icon_data(self.0);
+        icon.uFlags = NIF_INFO;
+        icon.dwInfoFlags = NIIF_USER; // with the icon of the app
+        copy(title, &mut icon.szInfoTitle);
+        copy(text, &mut icon.szInfo);
+        let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &icon) };
+    }
+
+    /// Does the same as Exit in the menu.
+    pub fn close(&self) {
+        let _ = unsafe { PostMessageW(Some(self.0), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    }
+
     /// Handles clicks until the user chooses Exit.
     pub fn run(self) {
         let mut message = MSG::default();
@@ -104,8 +141,10 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM
     let state = STATE.get().expect("set before the window is created");
     unsafe {
         match message {
-            ICON_CLICKED if l.0 as u32 == WM_RBUTTONUP => match choose_from_menu(window, state) {
+            ICON_CLICKED if !matches!(l.0 as u32, WM_RBUTTONUP | NIN_BALLOONUSERCLICK) => {}
+            ICON_CLICKED => match choose_from_menu(window, state) {
                 REFRESH => (state.on_refresh)(),
+                UPDATE => (state.on_update)(),
                 AUTOSTART => {
                     if let Err(error) = state.autostart.set(!state.autostart.is_on()) {
                         show_error(&format!("Windows did not save this setting.\n\n{error}"));
@@ -140,21 +179,23 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM
 
 fn show_icon(window: HWND, action: NOTIFY_ICON_MESSAGE) {
     let Some(state) = STATE.get() else { return };
-    let mut icon = NOTIFYICONDATAW {
-        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-        hWnd: window,
-        uID: 1,
-        uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
-        uCallbackMessage: ICON_CLICKED,
-        hIcon: HICON(state.icon as _),
-        ..Default::default()
-    };
-    let text = state.tooltip.lock().unwrap().clone();
-    let room = icon.szTip.len() - 1; // the last character stays zero
-    for (to, from) in icon.szTip[..room].iter_mut().zip(text.encode_utf16()) {
+    let mut icon = icon_data(window);
+    icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    icon.uCallbackMessage = ICON_CLICKED;
+    icon.hIcon = HICON(state.icon as _);
+    copy(&state.tooltip.lock().unwrap(), &mut icon.szTip);
+    let _ = unsafe { Shell_NotifyIconW(action, &icon) };
+}
+
+fn icon_data(window: HWND) -> NOTIFYICONDATAW {
+    NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: window, uID: 1, ..Default::default() }
+}
+
+fn copy(text: &str, to: &mut [u16]) {
+    let room = to.len() - 1; // the last character stays zero
+    for (to, from) in to[..room].iter_mut().zip(text.encode_utf16()) {
         *to = from;
     }
-    let _ = unsafe { Shell_NotifyIconW(action, &icon) };
 }
 
 /// Returns the chosen item, or 0 when the menu was closed.
@@ -165,6 +206,14 @@ unsafe fn choose_from_menu(window: HWND, state: &State) -> usize {
         let title = HSTRING::from(concat!("Battery HUD ", env!("CARGO_PKG_VERSION")));
         let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &title);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        let update = state.update.lock().unwrap().clone();
+        let _ = match update {
+            Update::None => Ok(()),
+            Update::Available(version) => {
+                AppendMenuW(menu, MF_STRING, UPDATE, &HSTRING::from(format!("Update to {version}")))
+            }
+            Update::Installing => AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("Updating...")),
+        };
         let _ = AppendMenuW(menu, MF_STRING, REFRESH, w!("Refresh"));
         let _ = AppendMenuW(menu, MF_STRING | checked, AUTOSTART, w!("Start with Windows"));
         let _ = AppendMenuW(menu, MF_STRING, EXIT, w!("Exit"));

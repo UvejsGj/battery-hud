@@ -71,11 +71,20 @@ Other brands, such as Corsair, HyperX or Glorious, only work over Bluetooth, not
    **More info** then shows **Run anyway**.
 3. Look for the green battery icon near the clock, possibly behind the `^` arrow.
 
-To update, choose **Exit** in the old version first. If **Start with Windows** was on, turn it on again in the
-new one.
-
 Right-click the icon for **Refresh**, **Start with Windows** and **Exit**. Hover over it to see the levels, and
 whether the keyboard screen can be reached.
+
+### Updates
+
+From beta 6 on, the app looks for a newer version when it starts and then once a day. If there is one, Windows shows
+a notification and the menu gets the item **Update to** with the version. Click it, and the app downloads the new
+version, puts it in the place of the old one and starts it. Your settings and **Start with Windows** stay as they are.
+Nothing is installed without your click.
+
+Beta 5 and older cannot do this. Choose **Exit** there, then install the new version as above and turn
+**Start with Windows** on again if you use it.
+
+### Remove
 
 To remove the app, switch off **Start with Windows**, choose **Exit** and delete the folder.
 
@@ -84,9 +93,12 @@ To remove the app, switch off **Start with Windows**, choose **Exit** and delete
 Changes are shown as soon as a Logitech device or the AirPods report them. All other devices only answer when
 they are asked, so they are read about every 30 seconds.
 
-The app does not use the internet. It only talks to your devices and to SteelSeries GG on the same PC, checks
-about once a second which mouse is being used, and listens for the Bluetooth signals that AirPods send out. It
-never connects to the AirPods.
+The app talks to your devices and to SteelSeries GG on the same PC, checks about once a second which mouse is being
+used, and listens for the Bluetooth signals that AirPods send out. It never connects to the AirPods.
+
+It only uses the internet to look for updates. For that it asks GitHub for the list of versions, and sends nothing about
+you or your devices. As with every website you open, GitHub sees your IP address. `CheckForUpdates` in the settings
+below switches this off.
 
 ## Settings
 
@@ -98,6 +110,7 @@ Edit `appsettings.json` beside the program, then start the app again:
 | `PageSeconds` | 5 | How long two devices stay on the screen before the next ones |
 | `MousePollSeconds` | 30 | How often the devices are read even if they reported nothing |
 | `PodsStaleSeconds` | 120 | Leave the AirPods out after this long without a signal |
+| `CheckForUpdates` | true | Look for newer versions on GitHub. With `false`, the app does not use the internet at all. |
 | `AirPods.MinRssi` | -65 | Ignore AirPods with a weaker signal than this (dBm) |
 | `AirPods.ModelId` | null | Only accept this model (decimal), to ignore other people's AirPods |
 

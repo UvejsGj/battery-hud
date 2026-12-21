@@ -71,8 +71,22 @@ Other brands, such as Corsair, HyperX or Glorious, only work over Bluetooth, not
    **More info** then shows **Run anyway**.
 3. Look for the green battery icon near the clock, possibly behind the `^` arrow.
 
-Right-click the icon for **Refresh**, **Start with Windows** and **Exit**. Hover over it to see the levels, and
-whether the keyboard screen can be reached.
+Hover over the icon to see the levels, and whether the keyboard screen can be reached.
+
+### Menu
+
+Right-click the icon to open the menu. Every change counts right away.
+
+| Item | What it does |
+|---|---|
+| **Refresh** | Reads all devices again |
+| **Show** | Untick the devices you do not care about. They leave the screen and do not warn you. |
+| **Switch devices every** | How long two devices stay on the screen before the next ones, if you have more than two |
+| **Low battery warning** | When a battery gets this low, Windows notifies you once and the icon stays red until you charge it. For AirPods, the emptier one in use counts. |
+| **Look for updates** | See below |
+| **Start with Windows** | Starts the app when you sign in |
+
+If **Do not disturb** is on in Windows, the notification only appears in the notification center. The icon turns red anyway.
 
 ### Updates
 
@@ -97,20 +111,22 @@ The app talks to your devices and to SteelSeries GG on the same PC, checks about
 used, and listens for the Bluetooth signals that AirPods send out. It never connects to the AirPods.
 
 It only uses the internet to look for updates. For that it asks GitHub for the list of versions, and sends nothing about
-you or your devices. As with every website you open, GitHub sees your IP address. `CheckForUpdates` in the settings
-below switches this off.
+you or your devices. As with every website you open, GitHub sees your IP address. **Look for updates** in the menu
+switches this off, and then the app does not use the internet at all.
 
 ## Settings
 
-Edit `appsettings.json` beside the program, then start the app again:
+The menu has the usual ones. For the others, edit `appsettings.json` beside the program, then start the app again:
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `PushIntervalSeconds` | 5 | How often the screen is sent even if nothing changed, and how often a missing mouse is looked for. Keep it under 60. |
-| `PageSeconds` | 5 | How long two devices stay on the screen before the next ones |
+| `PageSeconds` | 5 | **Switch devices every** in the menu. Any number of seconds works here. |
 | `MousePollSeconds` | 30 | How often the devices are read even if they reported nothing |
 | `PodsStaleSeconds` | 120 | Leave the AirPods out after this long without a signal |
-| `CheckForUpdates` | true | Look for newer versions on GitHub. With `false`, the app does not use the internet at all. |
+| `CheckForUpdates` | true | **Look for updates** in the menu |
+| `HiddenDevices` | [] | The names of the devices that are not ticked under **Show** in the menu |
+| `LowBatteryPercent` | 20 | **Low battery warning** in the menu. Any number works here, and 0 means off. |
 | `AirPods.MinRssi` | -65 | Ignore AirPods with a weaker signal than this (dBm) |
 | `AirPods.ModelId` | null | Only accept this model (decimal), to ignore other people's AirPods |
 

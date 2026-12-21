@@ -5,7 +5,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{fmt, fs, io};
 use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 
@@ -116,6 +116,17 @@ pub enum News {
     },
     /// The app has to end now, and then call `start`.
     Installed(Installed),
+    /// The user does not want to hear about updates any more.
+    Stopped,
+}
+
+/// What the user wants.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Order {
+    /// Install the update that was told last.
+    Install,
+    /// Look for updates, or stop that.
+    Look(bool),
 }
 
 pub struct SelfUpdate<F> {
@@ -129,13 +140,25 @@ pub struct SelfUpdate<F> {
 }
 
 impl<F: Fn(&str) -> io::Result<Vec<u8>>> SelfUpdate<F> {
-    /// Looks for updates until the sender of `clicks` is gone. A click installs the update that was told last.
-    pub fn run(self, clicks: Receiver<()>, tell: impl Fn(News)) {
+    /// Follows the `orders` until their sender is gone. It starts to look for updates at once if `looking` is true.
+    pub fn run(self, orders: Receiver<Order>, mut looking: bool, tell: impl Fn(News)) {
         let mut offered = None;
-        let mut wait = Duration::ZERO;
+        let mut next_check = Instant::now();
         loop {
-            match (clicks.recv_timeout(wait), &offered) {
-                (Ok(()), Some(release)) => {
+            let order = match looking {
+                true => orders.recv_timeout(next_check.saturating_duration_since(Instant::now())),
+                false => orders.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            match (order, &offered) {
+                (Ok(Order::Look(look)), _) if look != looking => {
+                    looking = look;
+                    next_check = Instant::now();
+                    if !looking {
+                        offered = None;
+                        tell(News::Stopped);
+                    }
+                }
+                (Ok(Order::Install), Some(release)) => {
                     tell(News::Installing);
                     match install(release, &self.program, &self.fetch) {
                         Ok(installed) => return tell(News::Installed(installed)),
@@ -145,10 +168,10 @@ impl<F: Fn(&str) -> io::Result<Vec<u8>>> SelfUpdate<F> {
                         }
                     }
                 }
-                (Ok(()), None) => {}
+                (Ok(_), _) => {}
                 (Err(RecvTimeoutError::Timeout), _) => {
                     let found = self.check();
-                    wait = if found.is_ok() { self.check_every } else { self.retry };
+                    next_check = Instant::now() + if found.is_ok() { self.check_every } else { self.retry };
                     if let Ok(Some(release)) = found {
                         let version = release.version;
                         offered = Some(release);

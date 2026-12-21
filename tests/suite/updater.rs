@@ -1,11 +1,12 @@
 use crate::{charging, level};
 use battery_hud::model::{DeviceId, DeviceStatus, Level, PodsStatus};
+use battery_hud::settings::Settings;
 use battery_hud::updater::{Display, Event, Mouse, Options, Updater};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 #[derive(Clone)]
-struct FakeMouse(Arc<Mutex<(Level, usize)>>);
+struct FakeMouse(Arc<Mutex<(Level, usize)>>, Arc<Mutex<Option<String>>>);
 
 /// The other mouse, with 55%.
 const OTHER: DeviceId = DeviceId::Usb { maker: 0x046D, product: 0xC54D };
@@ -26,7 +27,7 @@ impl Mouse for FakeMouse {
     fn read(&mut self) -> DeviceStatus {
         let mut state = self.0.lock().unwrap();
         state.1 += 1;
-        DeviceStatus { level: state.0, name: None }
+        DeviceStatus { level: state.0, name: self.1.lock().unwrap().clone() }
     }
 }
 
@@ -50,14 +51,9 @@ fn setup(push_every: u64) -> (FakeMouse, FakeScreen, Updater<FakeMouse, FakeScre
 }
 
 fn setup_with(push_every: Duration) -> (FakeMouse, FakeScreen, Updater<FakeMouse, FakeScreen>) {
-    let mouse = FakeMouse(Arc::new(Mutex::new((level(82), 0))));
+    let mouse = FakeMouse(Arc::new(Mutex::new((level(82), 0))), Default::default());
     let screen = FakeScreen::default();
-    let options = Options {
-        push_every,
-        mouse_poll: Duration::from_secs(30),
-        pods_stale: Duration::from_secs(120),
-        page_time: Duration::from_secs(5),
-    };
+    let options = Options { push_every, ..Options::from(&Settings::default()) };
     (mouse.clone(), screen.clone(), Updater::new(mouse, screen, options))
 }
 
@@ -198,7 +194,7 @@ fn running_updater_reacts_without_waiting_for_the_timer() {
     let (mouse, screen, updater) = setup(3600);
     let (sender, events) = mpsc::channel();
     let (told, tooltips) = mpsc::channel();
-    let running = std::thread::spawn(move || updater.run(events, move |lines, reached| told.send((lines.to_vec(), reached)).unwrap()));
+    let running = std::thread::spawn(move || updater.run(events, move |report| told.send((report.entries, report.reached)).unwrap()));
 
     let wait = Duration::from_secs(5);
     let (lines, reached) = tooltips.recv_timeout(wait).unwrap();
@@ -217,7 +213,7 @@ fn running_updater_reacts_without_waiting_for_the_timer() {
 fn quitting_ends_the_updater() {
     let (_, _, updater) = setup(3600);
     let (sender, events) = mpsc::channel();
-    let running = std::thread::spawn(move || updater.run(events, |_, _| {}));
+    let running = std::thread::spawn(move || updater.run(events, |_| {}));
     sender.send(Event::Quit).unwrap();
     running.join().unwrap(); // although the sender is still there
 }
@@ -227,7 +223,7 @@ fn quitting_ends_the_updater() {
 fn timer_still_runs_while_unchanged_signals_keep_coming() {
     let (_, screen, updater) = setup_with(Duration::from_millis(50));
     let (sender, events) = mpsc::channel();
-    let running = std::thread::spawn(move || updater.run(events, |_, _| {}));
+    let running = std::thread::spawn(move || updater.run(events, |_| {}));
     let end = Instant::now() + Duration::from_millis(600);
     while Instant::now() < end {
         sender.send(pods(70, Instant::now())).unwrap();
@@ -236,4 +232,86 @@ fn timer_still_runs_while_unchanged_signals_keep_coming() {
     drop(sender);
     running.join().unwrap();
     assert!(screen.count() >= 5, "only {} pushes", screen.count());
+}
+
+fn options(change: impl Fn(&mut Settings)) -> Event {
+    let mut settings = Settings::default();
+    change(&mut settings);
+    Event::Options(Options::from(&settings))
+}
+
+#[test]
+fn hidden_devices_are_left_out_at_once_and_come_back() {
+    let (_, screen, mut updater) = setup(5);
+    let start = Instant::now();
+    updater.handle([Event::Mouse, Event::Others(vec![device("G915", 60), device("HEADSET", 45)])], start);
+    assert!(updater.handle([options(|s| s.hidden_devices = vec!["MOUSE".into(), "G915".into()])], start));
+    assert_eq!(updater.report(start).entries, ["HEADSET 45%"]);
+    assert_eq!(updater.report(start).devices, ["MOUSE", "G915", "HEADSET"], "the menu has to list them still");
+    updater.handle([options(|_| {})], start);
+    let first = ["MOUSE 82%", "G915 60%"].map(String::from);
+    assert_eq!(screen.shown(), [first.clone(), ["HEADSET 45%", ""].map(String::from), first]);
+}
+
+#[test]
+fn screen_is_empty_when_everything_is_hidden() {
+    let (_, screen, mut updater) = setup(5);
+    updater.handle([Event::Mouse, options(|s| s.hidden_devices = vec!["MOUSE".into()])], Instant::now());
+    assert_eq!(screen.shown(), [["", ""]]);
+}
+
+#[test]
+fn new_page_time_counts_at_once() {
+    let (_, screen, mut updater) = setup(3600);
+    let start = Instant::now();
+    updater.handle([Event::Mouse, Event::Others(vec![device("G915", 60), device("HEADSET", 45)])], start);
+    updater.handle([options(|s| s.page_seconds = 10)], start + secs(4));
+    updater.tick(start + secs(13));
+    assert_eq!(screen.shown()[2][0], "MOUSE 82%");
+    updater.tick(start + secs(14));
+    assert_eq!(screen.shown()[3][0], "HEADSET 45%");
+}
+
+#[test]
+fn devices_that_went_away_stay_in_the_menu() {
+    let (_, _, mut updater) = setup(5);
+    let start = Instant::now();
+    updater.handle([Event::Mouse, Event::Others(vec![device("G915", 60)]), pods(70, start)], start);
+    updater.report(start);
+    updater.handle([Event::Others(Vec::new())], start + secs(200));
+    assert_eq!(updater.report(start + secs(200)).devices, ["MOUSE", "G915", "AirPods"]);
+}
+
+#[test]
+fn low_batteries_are_reported_but_not_those_of_hidden_devices() {
+    let (mouse, _, mut updater) = setup(5);
+    let now = Instant::now();
+    updater.handle([Event::Others(vec![device("G915", 9)]), options(|s| s.hidden_devices = vec!["G915".into()])], now);
+    let report = updater.report(now);
+    assert_eq!((report.low, report.warnings), (false, vec![]));
+
+    mouse.set(level(12));
+    updater.handle([Event::Mouse], now);
+    let report = updater.report(now);
+    assert_eq!((report.low, report.warnings), (true, vec![("MOUSE".to_string(), 12)]));
+    assert_eq!(updater.report(now).warnings, []);
+}
+
+#[test]
+fn settings_of_zero_seconds_do_not_make_the_updater_spin() {
+    let zero = Settings { push_interval_seconds: 0, page_seconds: 0, mouse_poll_seconds: 0, ..Default::default() };
+    let options = Options::from(&zero);
+    assert_eq!([options.push_every, options.page_time, options.mouse_poll], [secs(1); 3]);
+}
+
+/// It can take a moment until a mouse says its name.
+#[test]
+fn a_mouse_is_not_listed_twice_once_its_name_is_known() {
+    let (mouse, _, mut updater) = setup(5);
+    let now = Instant::now();
+    updater.tick(now);
+    assert_eq!(updater.report(now).devices, ["MOUSE"]);
+    *mouse.1.lock().unwrap() = Some("G502 X PLUS".into());
+    updater.handle([Event::Mouse], now);
+    assert_eq!(updater.report(now).devices, ["G502 X PLUS"]);
 }

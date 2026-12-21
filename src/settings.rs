@@ -1,7 +1,12 @@
-use serde::Deserialize;
+//! The file appsettings.json beside the program. The menu changes some of it, the rest is for editing by hand.
 
-/// Read from appsettings.json beside the program. Missing values keep their defaults.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
+
+/// Missing values keep their defaults.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct Settings {
     pub push_interval_seconds: u64,
@@ -9,10 +14,14 @@ pub struct Settings {
     pub mouse_poll_seconds: u64,
     pub pods_stale_seconds: u64,
     pub check_for_updates: bool,
+    /// The names of devices that are neither shown nor warned about.
+    pub hidden_devices: Vec<String>,
+    /// 0 means no warning.
+    pub low_battery_percent: u8,
     pub air_pods: AirPodsSettings,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct AirPodsSettings {
     /// Weaker signals are treated as someone else's AirPods.
@@ -29,6 +38,8 @@ impl Default for Settings {
             mouse_poll_seconds: 30,
             pods_stale_seconds: 120,
             check_for_updates: true,
+            hidden_devices: Vec::new(),
+            low_battery_percent: 20,
             air_pods: AirPodsSettings::default(),
         }
     }
@@ -40,8 +51,56 @@ impl Default for AirPodsSettings {
     }
 }
 
+/// Something that was chosen in the menu.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    /// Shows a hidden device, or hides a shown one.
+    ShowDevice(String),
+    PageSeconds(u64),
+    LowBattery(u8),
+    /// On or off.
+    CheckForUpdates,
+}
+
 impl Settings {
     pub fn parse(json: &str) -> serde_json::Result<Self> {
         serde_json::from_str(json.trim_start_matches('\u{feff}')) // Notepad can add a byte order mark
+    }
+
+    /// A missing file gives the defaults.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        match fs::read_to_string(path) {
+            Ok(json) => Self::parse(&json).map_err(|error| format!("{} is not valid: {error}", path.display())),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(format!("{}: {error}", path.display())),
+        }
+    }
+
+    fn apply(&mut self, change: &Change) {
+        match change {
+            Change::ShowDevice(name) => match self.hidden_devices.iter().position(|hidden| hidden == name) {
+                Some(index) => _ = self.hidden_devices.remove(index),
+                None => self.hidden_devices.push(name.clone()),
+            },
+            Change::PageSeconds(seconds) => self.page_seconds = *seconds,
+            Change::LowBattery(percent) => self.low_battery_percent = *percent,
+            Change::CheckForUpdates => self.check_for_updates = !self.check_for_updates,
+        }
+    }
+}
+
+/// Saves a choice. The file is read again first, because it may have been edited while the app runs.
+pub fn change(path: &Path, change: &Change) -> Result<Settings, String> {
+    let mut settings = Settings::load(path)?;
+    settings.apply(change);
+    let json = serde_json::to_string_pretty(&settings).map_err(|error| error.to_string())? + "\n";
+    // In two steps, so that there is always a whole file.
+    let new = path.with_extension("json.new");
+    match fs::write(&new, json).and_then(|()| fs::rename(&new, path)) {
+        Ok(()) => Ok(settings),
+        Err(error) => {
+            let _ = fs::remove_file(&new);
+            Err(format!("{} could not be saved: {error}", path.display()))
+        }
     }
 }

@@ -1,5 +1,5 @@
 use crate::{charging, level};
-use battery_hud::display::{entries, page, page_count, tooltip};
+use battery_hud::display::{self, page, page_count, tooltip, warning};
 use battery_hud::model::{DeviceStatus, Level, PodsStatus};
 use std::time::{Duration, Instant};
 
@@ -7,6 +7,16 @@ const STALE: Duration = Duration::from_secs(120);
 
 fn device(level: Level, name: Option<&str>) -> DeviceStatus {
     DeviceStatus { level, name: name.map(String::from) }
+}
+
+fn entries(
+    mouse: Option<&DeviceStatus>,
+    others: &[DeviceStatus],
+    pods: Option<&PodsStatus>,
+    now: Instant,
+    pods_stale: Duration,
+) -> Vec<String> {
+    display::entries(mouse, others, pods, now, pods_stale).into_iter().map(|entry| entry.text).collect()
 }
 
 fn only_mouse(mouse: Option<&DeviceStatus>) -> Vec<String> {
@@ -84,4 +94,41 @@ fn tooltip_shows_all_devices_and_whether_the_screen_is_reached() {
     let devices = ["G502 X PLUS 86%", "G915 TKL 60%", "L70 R80 C100"].map(String::from);
     assert_eq!(tooltip(&devices, true), "G502 X PLUS 86%\nG915 TKL 60%\nL70 R80 C100");
     assert_eq!(tooltip(&devices[..1], false), "G502 X PLUS 86%\nCannot reach the keyboard screen");
+}
+
+/// The names are what the menu lists.
+#[test]
+fn entries_know_their_full_name_but_a_missing_mouse_has_none() {
+    let names = |mouse: DeviceStatus| display::entries(Some(&mouse), &[], None, Instant::now(), STALE)[0].name.clone();
+    assert_eq!(names(device(level(86), Some("G900 CHAOS SPECTRUM"))).as_deref(), Some("G900 CHAOS SPECTRUM"));
+    assert_eq!(names(device(level(86), None)).as_deref(), Some("MOUSE"));
+    assert_eq!(names(device(Level::UNKNOWN, None)), None);
+}
+
+/// In its case an AirPod charges, so only the ones in use can be low.
+#[test]
+fn airpods_are_as_full_as_the_emptier_one_in_use() {
+    let at = Instant::now();
+    let pods = |left, right| {
+        let pods = PodsStatus { left, right, case: level(5), at };
+        let entry = display::entries(None, &[], Some(&pods), at, STALE).remove(0);
+        assert_eq!(entry.name.as_deref(), Some("AirPods"));
+        entry.level
+    };
+    assert_eq!(pods(level(70), level(20)), level(20));
+    assert_eq!(pods(charging(10), level(60)), level(60));
+    assert_eq!(pods(charging(10), charging(30)), charging(10));
+    assert_eq!(pods(Level::UNKNOWN, level(40)), level(40));
+    assert_eq!(pods(Level::UNKNOWN, Level::UNKNOWN), Level::UNKNOWN);
+}
+
+#[test]
+fn tooltip_says_when_everything_is_hidden() {
+    assert_eq!(tooltip(&[], true), "All devices are hidden");
+}
+
+#[test]
+fn warning_names_every_low_device() {
+    let low = [("G502 X PLUS".to_string(), 18), ("AirPods".to_string(), 9)];
+    assert_eq!(warning(&low), "G502 X PLUS has 18% left.\nAirPods has 9% left.");
 }

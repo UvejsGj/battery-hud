@@ -2,14 +2,14 @@
 
 use battery_hud::gamesense::{self, GameSense};
 use battery_hud::keyboard::{Keyboard, Screen};
-use battery_hud::self_update::{self, Installed, News, SelfUpdate, Version};
-use battery_hud::settings::Settings;
+use battery_hud::menu::Update;
+use battery_hud::self_update::{self, Installed, News, Order, SelfUpdate, Version};
+use battery_hud::settings::{self, Change, Settings};
 use battery_hud::startup::Autostart;
-use battery_hud::tray::{self, Tray, Update};
+use battery_hud::tray::{self, Handlers, Tray};
 use battery_hud::updater::{Event, Options, Updater};
 use battery_hud::{airpods, devices, display, others, startup, web};
 use std::error::Error;
-use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
@@ -42,14 +42,10 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
         return Err("It is already running. Look for its icon near the clock.".into());
     };
 
-    let settings = load_settings()?;
-    let mouse_poll = Duration::from_secs(settings.mouse_poll_seconds.max(1));
-    let options = Options {
-        push_every: Duration::from_secs(settings.push_interval_seconds.max(1)),
-        mouse_poll,
-        pods_stale: Duration::from_secs(settings.pods_stale_seconds),
-        page_time: Duration::from_secs(settings.page_seconds.max(1)),
-    };
+    let program = std::env::current_exe()?;
+    let settings_file = program.with_file_name("appsettings.json");
+    let settings = Settings::load(&settings_file)?;
+    let options = Options::from(&settings);
 
     let (events, inbox) = channel();
     let mouse_may_have_changed = {
@@ -71,24 +67,39 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
         move |mouse| _ = events.send(Event::Moved(mouse))
     };
 
-    let (update_clicked, update_clicks) = channel();
-    let update = move || _ = update_clicked.send(());
+    let (update_orders, orders) = channel();
+    let update = {
+        let update_orders = update_orders.clone();
+        move || _ = update_orders.send(Order::Install)
+    };
+    let change = {
+        let events = events.clone();
+        move |change: &Change| {
+            let settings = settings::change(&settings_file, change)?;
+            _ = events.send(Event::Options(Options::from(&settings)));
+            _ = update_orders.send(Order::Look(settings.check_for_updates));
+            Ok(settings)
+        }
+    };
 
-    let tray = Tray::new(refresh, mouse_used, update, Autostart::for_this_program()?)?;
+    let handlers = Handlers {
+        refresh: Box::new(refresh),
+        mouse_used: Box::new(mouse_used),
+        update: Box::new(update),
+        change: Box::new(change),
+    };
+    let tray = Tray::new(handlers, settings.clone(), Autostart::for_this_program()?)?;
 
     let (installed, update) = channel();
-    let program = std::env::current_exe()?;
     std::thread::spawn(move || {
         self_update::clean(&program);
-        if settings.check_for_updates {
-            std::thread::sleep(FIRST_UPDATE_CHECK);
-            offer_updates(program, tray, update_clicks, installed);
-        }
+        std::thread::sleep(FIRST_UPDATE_CHECK);
+        offer_updates(program, tray, orders, settings.check_for_updates, installed);
     });
 
     let read_others = devices::others(others_may_have_changed);
     let tell = events.clone();
-    others::watch(read_others, mouse_poll, others_inbox, move |devices| _ = tell.send(Event::Others(devices)));
+    others::watch(read_others, options.mouse_poll, others_inbox, move |devices| _ = tell.send(Event::Others(devices)));
     let tell = events.clone();
     airpods::watch(settings.air_pods, move |pods| _ = tell.send(Event::Pods(pods)));
 
@@ -97,8 +108,12 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
     let screen = Screen::new(gg, Keyboard::default(), GG_RETRY);
     let (done, finished) = channel();
     std::thread::spawn(move || {
-        Updater::new(mouse, screen, options)
-            .run(inbox, |devices, reached| tray.set_tooltip(display::tooltip(devices, reached)));
+        Updater::new(mouse, screen, options).run(inbox, |report| {
+            tray.show(display::tooltip(&report.entries, report.reached), report.low, report.devices);
+            if !report.warnings.is_empty() {
+                tray.notify("Low battery", &display::warning(&report.warnings));
+            }
+        });
         _ = done.send(());
     });
 
@@ -109,10 +124,16 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
 }
 
 /// Shows updates in the menu and installs them when the user chooses that.
-fn offer_updates(program: PathBuf, tray: Tray, clicks: Receiver<()>, installed: Sender<Installed>) {
+fn offer_updates(
+    program: PathBuf,
+    tray: Tray,
+    orders: Receiver<Order>,
+    looking: bool,
+    installed: Sender<Installed>,
+) {
     let current = Version::parse(env!("CARGO_PKG_VERSION")).expect("a test checks this");
     let updates = SelfUpdate { program, current, fetch: web::get, check_every: UPDATE_CHECK, retry: UPDATE_RETRY };
-    updates.run(clicks, |news| match news {
+    updates.run(orders, looking, |news| match news {
         News::Available { version, first_time } => {
             tray.set_update(Update::Available(version.to_string()));
             if first_time {
@@ -128,18 +149,10 @@ fn offer_updates(program: PathBuf, tray: Tray, clicks: Receiver<()>, installed: 
             _ = installed.send(update);
             tray.close();
         }
+        News::Stopped => tray.set_update(Update::None),
     });
 }
 
 fn update_failed(error: &std::io::Error) {
     tray::show_error(&format!("The update did not work. You still have the version from before.\n\n{error}"));
-}
-
-fn load_settings() -> Result<Settings, Box<dyn Error>> {
-    let path = std::env::current_exe()?.with_file_name("appsettings.json");
-    match std::fs::read_to_string(&path) {
-        Ok(json) => Settings::parse(&json).map_err(|e| format!("{} is not valid: {e}", path.display()).into()),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Settings::default()),
-        Err(error) => Err(format!("{}: {error}", path.display()).into()),
-    }
 }

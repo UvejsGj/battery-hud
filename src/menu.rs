@@ -1,0 +1,89 @@
+//! What is in the menu of the tray icon. `tray` shows it.
+
+use crate::settings::{Change, Settings};
+
+pub struct Menu {
+    pub settings: Settings,
+    /// The names of all devices that were found so far.
+    pub devices: Vec<String>,
+    pub update: Update,
+}
+
+/// What the menu says about a newer version of the app.
+pub enum Update {
+    None,
+    /// The name of the version.
+    Available(String),
+    Installing,
+}
+
+pub enum Item {
+    Line,
+    /// Cannot be chosen.
+    Text(String),
+    Choice { text: String, ticked: bool, action: Action },
+    Group { text: String, items: Vec<Item> },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    Refresh,
+    Update,
+    Change(Change),
+    Autostart,
+    Exit,
+}
+
+impl Menu {
+    pub fn items(&self, autostart: bool) -> Vec<Item> {
+        let settings = &self.settings;
+        let mut items = vec![Item::Text(concat!("Battery HUD ", env!("CARGO_PKG_VERSION")).into()), Item::Line];
+        match &self.update {
+            Update::None => {}
+            Update::Available(version) => items.push(choice(format!("Update to {version}"), false, Action::Update)),
+            Update::Installing => items.push(Item::Text("Updating...".into())),
+        }
+        items.extend([
+            choice("Refresh", false, Action::Refresh),
+            Item::Group { text: "Show".into(), items: self.shown_devices() },
+            Item::Group {
+                text: "Switch devices every".into(),
+                items: numbers([3, 5, 10], settings.page_seconds, |n| format!("{n} seconds"), Change::PageSeconds),
+            },
+            Item::Group {
+                text: "Low battery warning".into(),
+                items: numbers([0, 10, 20], settings.low_battery_percent, percent, Change::LowBattery),
+            },
+            choice("Look for updates", settings.check_for_updates, Action::Change(Change::CheckForUpdates)),
+            choice("Start with Windows", autostart, Action::Autostart),
+            choice("Exit", false, Action::Exit),
+        ]);
+        items
+    }
+
+    /// Hidden devices are listed even if they are away, so that they can be shown again.
+    fn shown_devices(&self) -> Vec<Item> {
+        let hidden = &self.settings.hidden_devices;
+        let away = hidden.iter().filter(|name| !self.devices.contains(name));
+        let item = |name: &String| choice(name, !hidden.contains(name), Action::Change(Change::ShowDevice(name.clone())));
+        let items: Vec<Item> = self.devices.iter().chain(away).map(item).collect();
+        if items.is_empty() { vec![Item::Text("No devices found yet".into())] } else { items }
+    }
+}
+
+fn choice(text: impl Into<String>, ticked: bool, action: Action) -> Item {
+    Item::Choice { text: text.into(), ticked, action }
+}
+
+/// The usual numbers, and the current one if the settings file has another.
+fn numbers<N: Copy + Ord>(usual: [N; 3], current: N, text: fn(N) -> String, change: fn(N) -> Change) -> Vec<Item> {
+    let mut numbers = usual.to_vec();
+    numbers.push(current);
+    numbers.sort();
+    numbers.dedup();
+    numbers.into_iter().map(|n| choice(text(n), n == current, Action::Change(change(n)))).collect()
+}
+
+fn percent(limit: u8) -> String {
+    if limit == 0 { "Off".into() } else { format!("{limit}%") }
+}

@@ -51,7 +51,7 @@ fn describe(device: &DeviceStatus) -> String {
     match device.level.percent {
         None => "none, or switched off".into(),
         Some(_) => {
-            format!("{}  shown as \"{}\"", device.name.as_deref().unwrap_or("(no name)"), display::entry(device))
+            format!("{}  shown as \"{}\"", device.name.as_deref().unwrap_or("(no name)"), display::entry(device).text)
         }
     }
 }

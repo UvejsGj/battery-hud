@@ -5,6 +5,8 @@ mod gamesense;
 mod hidpp;
 mod keyboard;
 mod logitech;
+mod low_battery;
+mod menu;
 mod mice;
 mod motion;
 mod others;

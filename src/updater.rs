@@ -1,5 +1,7 @@
-use crate::display;
+use crate::display::{self, Entry, UNNAMED_MOUSE};
+use crate::low_battery::LowBattery;
 use crate::model::{DeviceId, DeviceStatus, PodsStatus};
+use crate::settings::Settings;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -26,7 +28,24 @@ pub enum Event {
     /// All devices besides the mouse and the AirPods.
     Others(Vec<DeviceStatus>),
     Pods(PodsStatus),
+    /// The user changed the settings.
+    Options(Options),
     Quit,
+}
+
+/// What the tray shows.
+#[derive(Debug)]
+pub struct Report {
+    /// The lines of all devices that are not hidden.
+    pub entries: Vec<String>,
+    /// Whether the keyboard screen was reached.
+    pub reached: bool,
+    /// The names of all devices since the start, also of hidden ones and those that went away.
+    pub devices: Vec<String>,
+    /// Whether a battery is low.
+    pub low: bool,
+    /// The names and levels of those that just became low.
+    pub warnings: Vec<(String, u8)>,
 }
 
 pub struct Options {
@@ -36,6 +55,24 @@ pub struct Options {
     pub pods_stale: Duration,
     /// How long two devices stay on the screen before the next ones.
     pub page_time: Duration,
+    /// The names of devices to leave out.
+    pub hidden: Vec<String>,
+    /// From here on a battery is low. 0 means never.
+    pub low_battery: u8,
+}
+
+impl From<&Settings> for Options {
+    fn from(settings: &Settings) -> Self {
+        let at_least_one = |seconds: u64| Duration::from_secs(seconds.max(1));
+        Self {
+            push_every: at_least_one(settings.push_interval_seconds),
+            mouse_poll: at_least_one(settings.mouse_poll_seconds),
+            pods_stale: Duration::from_secs(settings.pods_stale_seconds),
+            page_time: at_least_one(settings.page_seconds),
+            hidden: settings.hidden_devices.clone(),
+            low_battery: settings.low_battery_percent,
+        }
+    }
 }
 
 /// Shows changes as they come in, with a timer as a backup for changes that nothing reported.
@@ -47,6 +84,8 @@ pub struct Updater<M, D> {
     mouse_read_at: Option<Instant>,
     others: Vec<DeviceStatus>,
     pods: Option<PodsStatus>,
+    seen: Vec<String>,
+    low_battery: LowBattery,
     page: usize,
     page_since: Instant,
     shown: Option<[String; 2]>,
@@ -64,6 +103,8 @@ impl<M: Mouse, D: Display> Updater<M, D> {
             mouse_read_at: None,
             others: Vec::new(),
             pods: None,
+            seen: Vec::new(),
+            low_battery: LowBattery::default(),
             page: 0,
             page_since: Instant::now(),
             shown: None,
@@ -72,9 +113,8 @@ impl<M: Mouse, D: Display> Updater<M, D> {
         }
     }
 
-    /// Runs until `Quit`, or until every sender of events is gone. Each time something is sent, `on_shown` gets the lines of
-    /// all devices, and whether the screen was reached.
-    pub fn run(mut self, events: Receiver<Event>, on_shown: impl Fn(&[String], bool)) {
+    /// Runs until `Quit`, or until every sender of events is gone. `on_shown` is called each time something is sent.
+    pub fn run(mut self, events: Receiver<Event>, on_shown: impl Fn(Report)) {
         loop {
             // The timer goes first, so that a steady stream of events cannot hold it back.
             let pushed = match self.due.checked_duration_since(Instant::now()).filter(|wait| !wait.is_zero()) {
@@ -92,7 +132,7 @@ impl<M: Mouse, D: Display> Updater<M, D> {
                 },
             };
             if pushed {
-                on_shown(&self.entries(Instant::now()), self.reached);
+                on_shown(self.report(Instant::now()));
             }
         }
     }
@@ -114,12 +154,17 @@ impl<M: Mouse, D: Display> Updater<M, D> {
     /// Handles events that arrived together. Returns whether the lines were sent.
     pub fn handle(&mut self, events: impl IntoIterator<Item = Event>, now: Instant) -> bool {
         let mut mouse_changed = false;
+        let mut options_changed = false;
         for event in events {
             match event {
                 Event::Mouse => mouse_changed = true,
                 Event::Moved(mouse) => mouse_changed |= self.mouse.moved(mouse),
                 Event::Others(devices) => self.others = devices,
                 Event::Pods(pods) => self.pods = Some(pods),
+                Event::Options(options) => {
+                    self.options = options;
+                    options_changed = true;
+                }
                 Event::Quit => {} // run() stops before it gets here
             }
         }
@@ -130,11 +175,26 @@ impl<M: Mouse, D: Display> Updater<M, D> {
             if self.mouse_status != before {
                 self.turn_to(0, now); // the mouse is on the first page
             }
-        } else if self.shown.as_ref() == Some(&self.lines(now)) {
+        } else if !options_changed && self.shown.as_ref() == Some(&self.lines(now)) {
             return false; // movements and AirPods signals keep coming, mostly without any news
+        }
+        if options_changed {
+            self.turn_to(0, now);
         }
         self.push(now);
         true
+    }
+
+    /// Every warning is only reported once.
+    pub fn report(&mut self, now: Instant) -> Report {
+        self.seen.retain(|name| name != UNNAMED_MOUSE); // it may have said its name by now
+        for (index, entry) in self.all_entries(now).into_iter().enumerate() {
+            if let Some(name) = entry.name.filter(|name| !self.seen.contains(name)) {
+                self.seen.insert(index.min(self.seen.len()), name);
+            }
+        }
+        let (low, warnings) = self.low_battery.check(&self.entries(now), self.options.low_battery);
+        Report { entries: self.texts(now), reached: self.reached, devices: self.seen.clone(), low, warnings }
     }
 
     fn read_mouse(&mut self, now: Instant) {
@@ -143,17 +203,26 @@ impl<M: Mouse, D: Display> Updater<M, D> {
     }
 
     fn turn_to(&mut self, page: usize, now: Instant) {
-        self.page = page % display::page_count(&self.entries(now));
+        self.page = page % display::page_count(&self.texts(now));
         self.page_since = now;
     }
 
-    fn entries(&self, now: Instant) -> Vec<String> {
+    fn entries(&self, now: Instant) -> Vec<Entry> {
+        let is_hidden = |entry: &Entry| entry.name.as_ref().is_some_and(|name| self.options.hidden.contains(name));
+        self.all_entries(now).into_iter().filter(|entry| !is_hidden(entry)).collect()
+    }
+
+    fn texts(&self, now: Instant) -> Vec<String> {
+        self.entries(now).into_iter().map(|entry| entry.text).collect()
+    }
+
+    fn all_entries(&self, now: Instant) -> Vec<Entry> {
         let (mouse, pods) = (self.mouse_status.as_ref(), self.pods.as_ref());
         display::entries(mouse, &self.others, pods, now, self.options.pods_stale)
     }
 
     fn lines(&self, now: Instant) -> [String; 2] {
-        display::page(&self.entries(now), self.page)
+        display::page(&self.texts(now), self.page)
     }
 
     fn push(&mut self, now: Instant) {

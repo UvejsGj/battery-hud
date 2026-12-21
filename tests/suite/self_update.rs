@@ -1,10 +1,12 @@
-use battery_hud::self_update::{self, Installed, News, Release, SelfUpdate, Version, install, newest, sha256};
+use battery_hud::self_update::{Order, self, Installed, News, Release, SelfUpdate, Version, install, newest, sha256};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
@@ -225,8 +227,22 @@ fn the_old_program_comes_back_when_the_new_one_does_not_start() {
 const NEVER: Duration = Duration::from_secs(3600);
 
 /// Runs the updates of `pc` until `news` returns false. `answers` are those of GitHub, one for each question.
-fn run(pc: &Pc, answers: Vec<io::Result<String>>, retry: Duration, news: impl Fn(&News, &Sender<()>) -> bool) {
+fn run(pc: &Pc, answers: Vec<io::Result<String>>, retry: Duration, news: impl Fn(&News, &Sender<Order>) -> bool) {
+    run_with(pc, answers, retry, true, &[], news);
+}
+
+/// `orders` are there from the beginning. Returns the names of all news, also of those after the app was closed.
+fn run_with(
+    pc: &Pc,
+    answers: Vec<io::Result<String>>,
+    retry: Duration,
+    looking: bool,
+    orders: &[Order],
+    news: impl Fn(&News, &Sender<Order>) -> bool,
+) -> Vec<&'static str> {
+    let log = RefCell::new(Vec::new());
     let (click, clicks) = channel();
+    orders.iter().for_each(|order| click.send(*order).unwrap());
     let click = RefCell::new(Some(click));
     let answers = RefCell::new(answers.into_iter());
     let fetch = |url: &str| match url.ends_with(".zip") {
@@ -235,12 +251,24 @@ fn run(pc: &Pc, answers: Vec<io::Result<String>>, retry: Duration, news: impl Fn
     };
     let current = version("0.1.0-beta.6");
     let updates = SelfUpdate { program: pc.program.clone(), current, fetch, check_every: NEVER, retry };
-    updates.run(clicks, |item| {
+    updates.run(clicks, looking, |item| {
+        log.borrow_mut().push(name(&item));
         let mut click = click.borrow_mut();
         if !click.as_ref().is_some_and(|click| news(&item, click)) {
             *click = None; // the app is closed
         }
     });
+    log.into_inner()
+}
+
+fn name(news: &News) -> &'static str {
+    match news {
+        News::Available { .. } => "available",
+        News::Installing => "installing",
+        News::Failed { .. } => "failed",
+        News::Installed(_) => "installed",
+        News::Stopped => "stopped",
+    }
 }
 
 fn list(version: &str) -> io::Result<String> {
@@ -280,21 +308,15 @@ fn asks_again_soon_when_github_did_not_answer() {
 
 /// Clicks whenever that is possible and returns what happened.
 fn click_until(pc: &Pc, answer: io::Result<String>, enough: usize) -> Vec<&'static str> {
-    let log = RefCell::new(Vec::new());
-    run(pc, vec![answer], NEVER, |news, click| {
-        let (name, can_click) = match news {
-            News::Available { .. } => ("available", true),
-            News::Installing => ("installing", false),
-            News::Failed { .. } => ("failed", true),
-            News::Installed(_) => ("installed", false),
-        };
-        log.borrow_mut().push(name);
-        if can_click {
-            click.send(()).unwrap();
+    let count = RefCell::new(0);
+    run_with(pc, vec![answer], NEVER, true, &[], |news, click| {
+        *count.borrow_mut() += 1;
+        let go_on = *count.borrow() < enough;
+        if go_on && matches!(news, News::Available { .. } | News::Failed { .. }) {
+            click.send(Order::Install).unwrap();
         }
-        log.borrow().len() < enough
-    });
-    log.into_inner()
+        go_on
+    })
 }
 
 #[test]
@@ -330,4 +352,65 @@ fn a_failed_update_leaves_no_files_behind() {
     let answer = list("0.1.0-beta.7").map(|list| list.replace(&"ab".repeat(32), &sha256(&pc.zip)));
     assert_eq!(click_until(&pc, answer, 3), ["available", "installing", "failed"]);
     assert!(!pc.files().contains(&"battery-hud-update".into()), "{:?}", pc.files());
+}
+
+#[test]
+fn looking_for_updates_can_be_switched_on_and_off_while_running() {
+    let pc = Pc::new("switch");
+    let told = run_with(&pc, vec![list("0.1.0-beta.7")], NEVER, false, &[Order::Look(true)], |_, orders| {
+        orders.send(Order::Look(false)).unwrap();
+        false
+    });
+    assert_eq!(told, ["available", "stopped"]);
+}
+
+#[test]
+fn github_is_not_asked_when_looking_for_updates_is_off() {
+    let pc = Pc::new("off");
+    let fetch = |_: &str| -> io::Result<Vec<u8>> { panic!("asked although it is off") };
+    let current = version("0.1.0-beta.6");
+    let updates = SelfUpdate { program: pc.program.clone(), current, fetch, check_every: NEVER, retry: NEVER };
+    let (orders, inbox) = channel();
+    orders.send(Order::Install).unwrap();
+    let running = std::thread::spawn(move || updates.run(inbox, false, |_| panic!("nothing can happen")));
+    std::thread::sleep(Duration::from_millis(100)); // it would ask at once
+    drop(orders);
+    running.join().unwrap();
+}
+
+/// The app gives this order after every choice in the menu.
+#[test]
+fn github_is_asked_only_once_when_looking_for_updates_stays_on() {
+    let pc = Pc::new("on");
+    let asked = Arc::new(AtomicUsize::new(0));
+    let fetch = {
+        let asked = asked.clone();
+        move |_: &str| {
+            asked.fetch_add(1, Ordering::Relaxed);
+            Ok(b"[]".to_vec())
+        }
+    };
+    let current = version("0.1.0-beta.6");
+    let updates = SelfUpdate { program: pc.program.clone(), current, fetch, check_every: NEVER, retry: NEVER };
+    let (orders, inbox) = channel();
+    let running = std::thread::spawn(move || updates.run(inbox, true, |_| panic!("there is no update")));
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(50));
+        orders.send(Order::Look(true)).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    drop(orders);
+    running.join().unwrap();
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn an_update_that_is_no_longer_offered_is_not_installed() {
+    let pc = Pc::new("withdrawn");
+    let told = run_with(&pc, vec![list("0.1.0-beta.7")], NEVER, true, &[], |_, orders| {
+        orders.send(Order::Look(false)).unwrap();
+        orders.send(Order::Install).unwrap();
+        false
+    });
+    assert_eq!(told, ["available", "stopped"]);
 }

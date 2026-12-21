@@ -10,6 +10,8 @@ pub mod hid;
 pub mod hidpp;
 pub mod keyboard;
 pub mod logitech;
+pub mod low_battery;
+pub mod menu;
 pub mod mice;
 pub mod model;
 pub mod motion;

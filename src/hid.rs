@@ -1,7 +1,7 @@
 //! Talks to receivers, wired mice and the keyboard screen through the Windows HID files.
 
 use crate::hidpp::{LONG_REPORT, SHORT_REPORT};
-use crate::keyboard;
+use crate::keyboard::{self, Format};
 use crate::logitech::{self, OnReport, Transport};
 use crate::motion::BLUETOOTH;
 use crate::{razer, steelseries};
@@ -109,11 +109,11 @@ impl razer::Port for FeaturePort {
 }
 
 /// Opens the screen of a connected SteelSeries keyboard that `keyboard` can draw on.
-pub fn open_screen() -> Option<File> {
-    devices(steelseries::MAKER)
-        .find(|device| keyboard::is_screen(&device.path) && device.feature == keyboard::REPORT)?
-        .open()
-        .ok()
+pub fn open_screen() -> Option<(File, &'static Format)> {
+    devices(steelseries::MAKER).find_map(|device| {
+        let format = keyboard::format(&device.path).filter(|format| device.feature == format.length)?;
+        Some((device.open().ok()?, format))
+    })
 }
 
 pub fn set_feature(file: &File, report: &[u8]) -> bool {

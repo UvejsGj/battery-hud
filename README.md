@@ -53,8 +53,9 @@ Other brands, such as Corsair, HyperX or Glorious, only work over Bluetooth, not
 | Keyboard with a screen | With GG running | Without GG |
 |---|---|---|
 | Apex 5 | Works | Works |
+| Apex Pro TKL (2023) with a cable | Should work, not tested | Works |
 | Original Apex 7, Apex 7 TKL, Apex Pro and Apex Pro TKL | Should work, not tested | Should work, not tested |
-| Later versions of these | Should work, not tested | Not supported yet |
+| Other later versions of these | Should work, not tested | Not supported yet |
 
 ## What you need
 
@@ -133,7 +134,8 @@ linker: move the project, or set `CARGO_TARGET_DIR` to a short path.
 
 The layout of the AirPods signal was worked out by the [OpenPods](https://github.com/adolfintel/OpenPods) and
 [AirPodsDesktop](https://github.com/SpriteOvO/AirPodsDesktop) projects. How to draw on the keyboard without
-SteelSeries GG was worked out by the [apex-tux](https://github.com/not-jan/apex-tux) project.
+SteelSeries GG was worked out by the [apex-tux](https://github.com/not-jan/apex-tux) project, and for the Apex Pro TKL
+(2023) by [steelclock-go](https://github.com/pozitronik/steelclock-go).
 
 How the other devices report their battery was worked out by [rivalcfg](https://github.com/flozz/rivalcfg)
 (SteelSeries mice), [HeadsetControl](https://github.com/Sapd/HeadsetControl) (SteelSeries headsets),

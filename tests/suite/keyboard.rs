@@ -1,4 +1,4 @@
-use battery_hud::keyboard::{Screen, is_screen, picture, report};
+use battery_hud::keyboard::{Screen, format, picture};
 use battery_hud::updater::Display;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -86,14 +86,18 @@ fn says_when_nothing_can_be_reached() {
     assert!(!world.show("A").0);
 }
 
+fn path(id: &str) -> String {
+    format!(r"\\?\HID#{id}#8&1a2b3c&0&0000#{{4d1e55b2-f16f-11cf-88cb-001111000030}}")
+}
+
 #[test]
 fn only_known_keyboards_are_drawn_on() {
-    let path = |id: &str| format!(r"\\?\HID#{id}#8&1a2b3c&0&0000#{{4d1e55b2-f16f-11cf-88cb-001111000030}}");
-    assert!(is_screen(&path("VID_1038&PID_161C&MI_01")));
-    assert!(is_screen(&path("vid_1038&pid_1610&mi_01")));
-    assert!(!is_screen(&path("VID_1038&PID_161C&MI_00&Col01"))); // its keys
-    assert!(!is_screen(&path("VID_1038&PID_1640&MI_01"))); // a newer model with another picture format
-    assert!(!is_screen(&path("VID_046D&PID_161C&MI_01")));
+    let is_screen = |id: &str| format(&path(id)).is_some();
+    assert!(is_screen("VID_1038&PID_161C&MI_01"));
+    assert!(is_screen("vid_1038&pid_1610&mi_01"));
+    assert!(!is_screen("VID_1038&PID_161C&MI_00&Col01")); // its keys
+    assert!(!is_screen("VID_1038&PID_1640&MI_01")); // nobody is sure yet how this one wants its pictures
+    assert!(!is_screen("VID_046D&PID_161C&MI_01"));
 }
 
 fn rows(lines: [&str; 2]) -> Vec<usize> {
@@ -118,8 +122,18 @@ fn the_longest_line_fits() {
 
 #[test]
 fn report_has_the_command_before_the_picture() {
-    let report = report(&[0xAB; 640]);
+    let report = format(&path("VID_1038&PID_161C&MI_01")).unwrap().report(&[0xAB; 640]);
     assert_eq!(report.len(), 643);
     assert_eq!(report[..3], [0, 0x61, 0xAB]);
     assert_eq!(report[640..], [0xAB, 0xAB, 0]);
+}
+
+/// It accepts the older command too, but then shows nothing.
+#[test]
+fn apex_pro_tkl_2023_gets_its_own_command_and_length() {
+    let format = format(&path("VID_1038&PID_1628&MI_01")).expect("not known as a screen");
+    let report = format.report(&[0xAB; 640]);
+    assert_eq!(report.len(), 645);
+    assert_eq!(report[..4], [0, 0x1F, 0x81, 0xAB]);
+    assert_eq!(report[642..], [0xAB, 0, 0]);
 }

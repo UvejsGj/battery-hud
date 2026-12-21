@@ -1,6 +1,7 @@
 //! Draws on the keyboard screen directly over USB, for when SteelSeries GG is not running.
 //!
-//! The picture format was worked out by the apex-tux project (https://github.com/not-jan/apex-tux).
+//! The picture formats were worked out by the projects apex-tux (https://github.com/not-jan/apex-tux) and, for the
+//! Apex Pro TKL 2023, steelclock-go (https://github.com/pozitronik/steelclock-go).
 
 use crate::hid;
 use crate::updater::Display;
@@ -15,12 +16,22 @@ const WIDTH: usize = 128;
 const HEIGHT: usize = 40;
 /// One bit for every dot, row by row, with the leftmost dot in the highest bit.
 const PICTURE: usize = WIDTH * HEIGHT / 8;
-/// Report number 0, the command, the picture and a zero.
-pub const REPORT: usize = PICTURE + 3;
-const DRAW: u8 = 0x61;
 
-/// Apex Pro, Apex 7, Apex Pro TKL, Apex 7 TKL and Apex 5. Newer models expect another picture format.
-const PRODUCTS: [&str; 5] = ["1610", "1612", "1614", "1618", "161c"];
+/// How some models want to get their pictures.
+pub struct Format {
+    products: &'static [&'static str],
+    /// What the keyboard is told before the picture.
+    command: &'static [u8],
+    /// Windows only sends reports that are exactly as long as the keyboard says.
+    pub length: usize,
+}
+
+const FORMATS: [Format; 2] = [
+    // Apex Pro, Apex 7, Apex Pro TKL, Apex 7 TKL and Apex 5
+    Format { products: &["1610", "1612", "1614", "1618", "161c"], command: &[0x61], length: 643 },
+    // Apex Pro TKL 2023. Never send it 0x83 instead of 0x81: that saves the picture in the keyboard for good.
+    Format { products: &["1628"], command: &[0x1F, 0x81], length: 645 },
+];
 
 /// Leaves the screen to GG while it runs, because two programs would draw over each other.
 pub struct Screen<G, K> {
@@ -65,16 +76,17 @@ impl<G: Display, K: Display> Display for Screen<G, K> {
 
 /// The screen of the keyboard itself.
 #[derive(Default)]
-pub struct Keyboard(Option<File>);
+pub struct Keyboard(Option<(File, &'static Format)>);
 
 impl Display for Keyboard {
     fn show(&mut self, lines: &[String; 2]) -> bool {
-        let report = report(&picture(lines));
-        if self.0.as_ref().is_some_and(|file| hid::set_feature(file, &report)) {
+        let picture = picture(lines);
+        let draw = |(file, format): &(File, &Format)| hid::set_feature(file, &format.report(&picture));
+        if self.0.as_ref().is_some_and(draw) {
             return true;
         }
         // Not opened yet, or the keyboard was unplugged in the meantime.
-        self.0 = hid::open_screen().filter(|file| hid::set_feature(file, &report));
+        self.0 = hid::open_screen().filter(draw);
         self.0.is_some()
     }
 
@@ -86,23 +98,26 @@ impl Display for Keyboard {
 impl Drop for Keyboard {
     /// The keyboard would keep showing the last levels after the app is closed.
     fn drop(&mut self) {
-        if let Some(file) = &self.0 {
-            hid::set_feature(file, &report(&[0; PICTURE]));
+        if let Some((file, format)) = &self.0 {
+            hid::set_feature(file, &format.report(&[0; PICTURE]));
         }
     }
 }
 
-/// Whether this HID path belongs to the screen of a keyboard that understands our pictures.
-pub fn is_screen(path: &str) -> bool {
+/// The format for this HID path, if it belongs to the screen of a keyboard that we can draw on.
+pub fn format(path: &str) -> Option<&'static Format> {
     let path = path.to_ascii_lowercase();
-    PRODUCTS.iter().any(|product| path.contains(&format!("vid_1038&pid_{product}&mi_01")))
+    let is_screen = |product: &&str| path.contains(&format!("vid_1038&pid_{product}&mi_01"));
+    FORMATS.iter().find(|format| format.products.iter().any(is_screen))
 }
 
-pub fn report(picture: &[u8; PICTURE]) -> [u8; REPORT] {
-    let mut report = [0; REPORT];
-    report[1] = DRAW;
-    report[2..][..PICTURE].copy_from_slice(picture);
-    report
+impl Format {
+    /// Report number 0, the command, the picture, and zeros up to the full length.
+    pub fn report(&self, picture: &[u8; PICTURE]) -> Vec<u8> {
+        let mut report = [&[0], self.command, picture].concat();
+        report.resize(self.length, 0);
+        report
+    }
 }
 
 /// Windows draws the letters. The picture stays empty if it cannot.

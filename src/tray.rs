@@ -3,6 +3,7 @@
 use crate::away::{self, Away};
 use crate::display;
 use crate::flyout::{self, Content};
+use crate::glide::Glide;
 use crate::menu::{Action, Item, Menu, Update};
 use crate::model::DeviceId;
 use crate::panel::{self, Colors, Measure, Screen, View};
@@ -314,7 +315,7 @@ fn look_who_is_there(window: HWND) -> bool {
 }
 
 /// What the panel shows.
-fn view(window: HWND, screen: Screen, colors: &Colors, measure: Measure) -> View {
+fn view(window: HWND, screen: Screen, colors: &Colors, glide: &mut Glide, measure: Measure) -> View {
     let state = STATE.get().expect("set before the window is created");
     let missing = screen == Screen::Missing;
     if state.collecting.swap(missing, Ordering::Relaxed) != missing {
@@ -324,7 +325,7 @@ fn view(window: HWND, screen: Screen, colors: &Colors, measure: Measure) -> View
         }
     }
     let (menu, report) = (state.menu.lock().unwrap(), state.report.lock().unwrap());
-    panel::view(screen, &menu, &report, state.autostart.is_on(), colors, measure)
+    panel::view(screen, &menu, &report, state.autostart.is_on(), colors, glide, measure)
 }
 
 /// On another thread, because a device may take a moment to answer.

@@ -86,7 +86,7 @@ fn every_icon_can_be_drawn_and_looks_different() {
         Icon::Bolt,
         Icon::Download,
     ];
-    let all = icons.map(|icon| drawn(26, 1.0, &Shape::Icon { icon, area: area(1.0, 1.0, 24.0, 24.0), color: INK }));
+    let all = icons.map(|icon| drawn(26, 1.0, &Shape::Icon { icon, area: area(1.0, 1.0, 24.0, 24.0), color: INK, turn: 0.0 }));
     for (index, icon) in all.iter().enumerate() {
         assert!((20.0..200.0).contains(&ink(icon)), "{:?} has {}", icons[index], ink(icon));
         assert!(icon.iter().all(|row| row[0] == 0 && row[25] == 0), "{:?} is cut off", icons[index]);
@@ -97,11 +97,56 @@ fn every_icon_can_be_drawn_and_looks_different() {
 /// A stroke is 1.7 wide in a drawing of 24 dots.
 #[test]
 fn strokes_have_the_right_width_and_the_bolt_is_filled() {
-    let mouse = drawn(24, 1.0, &Shape::Icon { icon: Icon::Mouse, area: area(0.0, 0.0, 24.0, 24.0), color: INK });
+    let mouse = drawn(24, 1.0, &Shape::Icon { icon: Icon::Mouse, area: area(0.0, 0.0, 24.0, 24.0), color: INK, turn: 0.0 });
     let across: f32 = mouse[12][..12].iter().map(|&p| p as f32 / 255.0).sum();
     assert!((across - 1.7).abs() < 0.15, "{across}");
-    let bolt = drawn(24, 1.0, &Shape::Icon { icon: Icon::Bolt, area: area(0.0, 0.0, 24.0, 24.0), color: INK });
+    let bolt = drawn(24, 1.0, &Shape::Icon { icon: Icon::Bolt, area: area(0.0, 0.0, 24.0, 24.0), color: INK, turn: 0.0 });
     assert_eq!((bolt[12][12], bolt[3][3], bolt[20][20]), (255, 0, 0));
+}
+
+#[test]
+fn an_icon_turns_around_its_middle() {
+    let turned = |turn| drawn(24, 1.0, &Shape::Icon { icon: Icon::Refresh, area: area(0.0, 0.0, 24.0, 24.0), color: INK, turn });
+    let still = turned(0.0);
+    let same = |a: &[Vec<u8>], b: &[Vec<u8>]| {
+        a.iter().flatten().zip(b.iter().flatten()).all(|(a, b)| a.abs_diff(*b) <= 2)
+    };
+    assert!(same(&turned(1.0), &still));
+    // A quarter to the right: what was at the top is on the right.
+    let quarter: Vec<Vec<u8>> = (0..24).map(|y| (0..24).map(|x| still[23 - x][y]).collect()).collect();
+    assert!(same(&turned(0.25), &quarter));
+    assert!(!same(&turned(0.25), &still));
+}
+
+#[test]
+fn a_light_comes_and_goes_without_a_jump() {
+    let bar = area(20.0, 8.0, 100.0, 6.0);
+    let row = |at| {
+        let mut pixels = vec![0; 140 * 140]; // black, because the light is white
+        Canvas::new(&mut pixels, 140, 1.0).draw(&Shape::Light { area: bar, at });
+        let pixels: Vec<Vec<u8>> = pixels.chunks(140).map(|row| row.iter().map(|&p| p as u8).collect()).collect();
+        assert!(pixels.iter().enumerate().all(|(y, row)| (8..14).contains(&y) || row.iter().all(|&p| p == 0)));
+        pixels[10].clone()
+    };
+    for at in [0.0, 1.0] {
+        assert!(row(at).iter().all(|&p| p == 0), "nothing at {at}");
+    }
+    let middle = row(0.5);
+    let brightest = middle.iter().position(|p| p == middle.iter().max().unwrap()).unwrap();
+    assert!((68..=71).contains(&brightest), "{brightest}");
+    assert!(middle[brightest] > 100);
+    assert!(middle.windows(2).all(|two| two[0].abs_diff(two[1]) < 20), "soft: {middle:?}");
+    // It stays on the full part of the battery.
+    for at in [0.1, 0.9] {
+        let row = row(at);
+        assert!(row.iter().any(|&p| p > 0));
+        assert!(row[..20].iter().chain(&row[120..]).all(|&p| p == 0), "at {at}");
+    }
+    // Also where the bar is round.
+    let mut pixels = vec![0; 140 * 140];
+    Canvas::new(&mut pixels, 140, 1.0).draw(&Shape::Light { area: bar, at: 0.2 });
+    let (corner, middle) = (pixels[8 * 140 + 20] & 0xff, pixels[11 * 140 + 20] & 0xff);
+    assert!(corner * 3 < middle, "{corner} {middle}");
 }
 
 #[test]
@@ -127,7 +172,7 @@ fn nothing_happens_outside() {
         for shape in [
             fill(at, 3.0),
             Shape::Border { area: at, radius: 3.0, color: INK },
-            Shape::Icon { icon: Icon::Eye, area: at, color: INK },
+            Shape::Icon { icon: Icon::Eye, area: at, color: INK, turn: 0.3 },
             Shape::Line { x: at.x, y: at.y, width: 80.0, color: INK },
             Shape::Picture { area: at, picture: Box::new([255; 640]), color: INK },
         ] {

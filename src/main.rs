@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"] // no console window
 
+use battery_hud::battery_life::{self, BatteryLife};
 use battery_hud::gamesense::{self, GameSense};
 use battery_hud::keyboard::{Keyboard, Screen};
 use battery_hud::menu::Update;
@@ -58,6 +59,7 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
     let settings_file = program.with_file_name("appsettings.json");
     let settings = Settings::load(&settings_file)?;
     let options = Options::from(&settings);
+    let battery_life = BatteryLife::open(program.with_file_name(battery_life::FILE));
 
     let (events, inbox) = channel();
     let mouse_may_have_changed = {
@@ -134,7 +136,7 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
     let (done, finished) = channel();
     std::thread::spawn(move || {
         let reached = Cell::new(None);
-        Updater::new(mouse, screen, options).run(inbox, |report| {
+        Updater::new(mouse, screen, options, battery_life).run(inbox, |report| {
             if reached.replace(Some(report.reached)) != Some(report.reached) {
                 log::write(if report.reached { "Keyboard screen: found" } else { "Keyboard screen: not found" });
             }

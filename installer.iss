@@ -64,8 +64,9 @@ Name: autostart; Description: "Start with Windows"; Check: IsNew
 
 [Files]
 Source: "{#Files}\*"; DestDir: "{app}"; Excludes: "appsettings.json"; Flags: ignoreversion recursesubdirs
-; Someone who had the zip before keeps the settings.
-Source: "{code:OldSettings}"; DestDir: "{app}"; DestName: "appsettings.json"; Check: HasOldProgram; Flags: external onlyifdoesntexist skipifsourcedoesntexist
+; Someone who had the zip before keeps the settings, and what the app has learned.
+Source: "{code:OldFile|appsettings.json}"; DestDir: "{app}"; DestName: "appsettings.json"; Check: HasOldProgram; Flags: external onlyifdoesntexist skipifsourcedoesntexist
+Source: "{code:OldFile|battery-life.json}"; DestDir: "{app}"; DestName: "battery-life.json"; Check: HasOldProgram; Flags: external onlyifdoesntexist skipifsourcedoesntexist
 Source: "{#Files}\appsettings.json"; DestDir: "{app}"; Flags: onlyifdoesntexist
 
 [Icons]
@@ -83,6 +84,7 @@ Filename: "{app}\battery-hud.exe"; Flags: nowait; Check: WizardSilent and WasRun
 Type: files; Name: "{app}\battery-hud-log.txt"
 Type: files; Name: "{app}\battery-hud-update-notice.txt"
 Type: files; Name: "{app}\appsettings.json"
+Type: files; Name: "{app}\battery-life.json"
 Type: filesandordirs; Name: "{app}\battery-hud-update"
 
 [Code]
@@ -190,9 +192,9 @@ begin
   Result := OldProgram <> '';
 end;
 
-function OldSettings(Param: String): String;
+function OldFile(Name: String): String;
 begin
-  Result := ExtractFilePath(OldProgram) + 'appsettings.json';
+  Result := ExtractFilePath(OldProgram) + Name;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

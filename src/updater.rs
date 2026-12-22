@@ -1,8 +1,10 @@
+use crate::battery_life::BatteryLife;
 use crate::display::{self, Entry, Page};
 use crate::full_battery::FullBattery;
 use crate::low_battery::LowBattery;
 use crate::model::{DeviceId, DeviceStatus, Kind, Other, PodsStatus};
 use crate::settings::Settings;
+use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -52,6 +54,8 @@ pub struct Report {
     pub reached: bool,
     /// The names of all devices since the start, also of hidden ones and those that went away.
     pub names: Vec<String>,
+    /// How many hours of use are left, by the names of the devices. Only where that is known.
+    pub hours: HashMap<String, f64>,
     /// Whether a battery is low.
     pub low: bool,
     /// The names and levels of those that just became low.
@@ -99,6 +103,7 @@ pub struct Updater<M, D> {
     others: Vec<Other>,
     pods: Option<PodsStatus>,
     seen: Vec<String>,
+    battery_life: BatteryLife,
     low_battery: LowBattery,
     full_battery: FullBattery,
     page: usize,
@@ -112,7 +117,7 @@ pub struct Updater<M, D> {
 }
 
 impl<M: Mouse, D: Display> Updater<M, D> {
-    pub fn new(mouse: M, display: D, options: Options) -> Self {
+    pub fn new(mouse: M, display: D, options: Options, battery_life: BatteryLife) -> Self {
         Self {
             mouse,
             display,
@@ -122,6 +127,7 @@ impl<M: Mouse, D: Display> Updater<M, D> {
             others: Vec::new(),
             pods: None,
             seen: Vec::new(),
+            battery_life,
             low_battery: LowBattery::default(),
             full_battery: FullBattery::default(),
             page: 0,
@@ -144,6 +150,7 @@ impl<M: Mouse, D: Display> Updater<M, D> {
                     Ok(first) => {
                         let events: Vec<Event> = std::iter::once(first).chain(events.try_iter()).collect();
                         if events.iter().any(|event| matches!(event, Event::Quit)) {
+                            self.battery_life.save();
                             return;
                         }
                         self.handle(events, Instant::now())
@@ -222,6 +229,7 @@ impl<M: Mouse, D: Display> Updater<M, D> {
                 self.seen.insert(index.min(self.seen.len()), name.clone());
             }
         }
+        let hours = self.battery_life.watch(&all, now);
         let shown = self.entries(now);
         let (low, warnings) = self.low_battery.check(&shown, self.options.low_battery);
         let mut full = self.full_battery.check(&shown);
@@ -229,7 +237,7 @@ impl<M: Mouse, D: Display> Updater<M, D> {
             full.clear();
         }
         let page = self.shown.clone().unwrap_or_default();
-        Report { all, shown, page, reached: self.reached, names: self.seen.clone(), low, warnings, full }
+        Report { all, shown, page, reached: self.reached, names: self.seen.clone(), hours, low, warnings, full }
     }
 
     fn read_mouse(&mut self, now: Instant) {

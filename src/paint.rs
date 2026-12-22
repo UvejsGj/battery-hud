@@ -182,8 +182,9 @@ impl<'a> Canvas<'a> {
                 let area = self.pixels_of(&Area { x: *x, y: *y, width: *width, height: 0.0 });
                 self.fill(Pixels { bottom: area.top + thin(self.scale), ..area }, 0.0, *color);
             }
-            Shape::Icon { icon, area, color } => self.icon(*icon, area, *color),
+            Shape::Icon { icon, area, color, turn } => self.icon(*icon, area, *color, *turn),
             Shape::Picture { area, picture, color } => self.picture(area, picture, *color),
+            Shape::Light { area, at } => self.light(self.pixels_of(area), *at),
             Shape::Logo { .. } | Shape::Text { .. } => {}
         }
     }
@@ -192,6 +193,25 @@ impl<'a> Canvas<'a> {
     pub fn stamp(&mut self, area: &Area, picture: &[u32], color: Color) {
         let (area, width) = (self.pixels_of(area), self.width);
         self.mix(area, color, |x, y| (picture[y as usize * width + x as usize] & 0xff) as f32 / 255.0);
+    }
+
+    /// Adds what differs from the ground in another picture of the same width, moved to the right by `shift` pixels.
+    /// `part` tells how much of it can be seen.
+    pub fn lay(&mut self, picture: &[u32], shift: i32, part: f32, ground: u32) {
+        let width = self.width as i32;
+        for (line, from) in self.pixels.chunks_mut(self.width).zip(picture.chunks(self.width)) {
+            for x in shift.max(0)..width.min(width + shift) {
+                let new = from[(x - shift) as usize];
+                if new != ground {
+                    let pixel = &mut line[x as usize];
+                    let channel = |shift: u32| {
+                        let [old, new, ground] = [*pixel, new, ground].map(|color| (color >> shift & 0xff) as f32);
+                        ((old + (new - ground) * part).round().clamp(0.0, 255.0) as u32) << shift
+                    };
+                    *pixel = channel(0) | channel(8) | channel(16);
+                }
+            }
+        }
     }
 
     /// Edges are always between two pixels, where they are sharp.
@@ -217,10 +237,14 @@ impl<'a> Canvas<'a> {
         self.mix(area, color, |x, y| area.cover(radius, x, y) - inner.cover(inner_radius, x, y));
     }
 
-    fn icon(&mut self, icon: Icon, area: &Area, color: Color) {
+    fn icon(&mut self, icon: Icon, area: &Area, color: Color, turn: f32) {
         let scale = area.width * self.scale / 24.0;
         let (left, top) = ((area.x * self.scale).round(), (area.y * self.scale).round());
-        let place = |(x, y): Point| (left + x * scale, top + y * scale);
+        let (sin, cos) = (turn * std::f32::consts::TAU).sin_cos();
+        let place = |(x, y): Point| {
+            let (x, y) = (x - 12.0, y - 12.0);
+            (left + (12.0 + x * cos - y * sin) * scale, top + (12.0 + x * sin + y * cos) * scale)
+        };
         let pieces: Vec<_> = pieces(icon.path()).into_iter().map(|(from, to)| (place(from), place(to))).collect();
         self.mix(self.pixels_of(area), color, |x, y| {
             let at = (x as f32 + 0.5, y as f32 + 0.5);
@@ -231,6 +255,19 @@ impl<'a> Canvas<'a> {
                 _ => STROKE * scale / 2.0 - distance,
             };
             (inside + 0.5).clamp(0.0, 1.0)
+        });
+    }
+
+    /// Brightest in its middle. It starts and ends just outside of the area.
+    fn light(&mut self, area: Pixels, at: f32) {
+        const COLOR: Color = 0x99ff_ffff;
+        const HALF: f32 = 24.0;
+        let half = HALF * self.scale;
+        let middle = area.left as f32 - half + ((area.right - area.left) as f32 + 2.0 * half) * at;
+        let radius = (area.bottom - area.top) as f32 / 2.0;
+        self.mix(area, COLOR, |x, y| {
+            let near = (1.0 - (x as f32 + 0.5 - middle).abs() / half).max(0.0);
+            near * near * area.cover(radius, x, y)
         });
     }
 

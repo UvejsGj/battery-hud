@@ -2,6 +2,7 @@
 
 pub mod airpods;
 pub mod away;
+pub mod battery_life;
 pub mod bluetooth;
 pub mod ble;
 pub mod devices;
@@ -9,6 +10,7 @@ pub mod display;
 pub mod flyout;
 pub mod full_battery;
 pub mod gamesense;
+pub mod glide;
 pub mod hid;
 pub mod hidpp;
 pub mod issue;

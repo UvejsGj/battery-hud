@@ -1,4 +1,5 @@
 use crate::{charging, level};
+use battery_hud::battery_life::BatteryLife;
 use battery_hud::display::{Entry, Page};
 use battery_hud::model::{DeviceId, DeviceStatus, Kind, Level, Other, PodsStatus};
 use battery_hud::settings::Settings;
@@ -55,7 +56,7 @@ fn setup_with(push_every: Duration) -> (FakeMouse, FakeScreen, Updater<FakeMouse
     let mouse = FakeMouse(Arc::new(Mutex::new((level(82), 0))), Default::default());
     let screen = FakeScreen::default();
     let options = Options { push_every, ..Options::from(&Settings::default()) };
-    (mouse.clone(), screen.clone(), Updater::new(mouse, screen, options))
+    (mouse.clone(), screen.clone(), Updater::new(mouse, screen, options, BatteryLife::default()))
 }
 
 fn pods(left: u8, at: Instant) -> Event {
@@ -417,7 +418,7 @@ fn does_not_say_so_before_the_screen_got_it() {
     let (event, done) = away(true);
     let (sender, still_waiting) = mpsc::channel();
     let options = Options::from(&Settings::default());
-    Updater::new(setup(5).0, SlowScreen(done, sender), options).handle([event], Instant::now());
+    Updater::new(setup(5).0, SlowScreen(done, sender), options, BatteryLife::default()).handle([event], Instant::now());
     assert_eq!(still_waiting.try_iter().collect::<Vec<_>>(), [true]);
 }
 
@@ -458,4 +459,41 @@ fn nobody_hears_about_full_batteries_that_are_hidden_or_when_it_is_switched_off(
     let hidden_devices = vec!["MOUSE".into()];
     assert!(full_after_charging(Settings { hidden_devices, ..Settings::default() }).is_empty());
     assert!(full_after_charging(Settings { notify_when_full: false, ..Settings::default() }).is_empty());
+}
+
+/// Also of hidden devices, so that the hours are there when they are shown again.
+#[test]
+fn the_report_has_the_hours_that_are_left() {
+    let (mouse, _, mut updater) = setup(5);
+    updater.handle([Event::Options(Options { hidden: vec!["MOUSE".into()], ..Options::from(&Settings::default()) })], Instant::now());
+    let start = Instant::now();
+    let mut report = updater.report(start);
+    assert!(report.hours.is_empty());
+    for half_minute in 0..=5 * 60 {
+        let now = start + secs(30 * half_minute);
+        mouse.set(level(60 - (half_minute / 60) as u8));
+        updater.tick(now);
+        report = updater.report(now);
+    }
+    assert_eq!(report.hours.keys().collect::<Vec<_>>(), ["MOUSE"]);
+    assert!((report.hours["MOUSE"] - 27.5).abs() < 0.5, "{:?}", report.hours);
+}
+
+#[test]
+fn what_was_learned_is_saved_at_the_end() {
+    let folder = std::env::temp_dir().join(format!("battery-hud-updater-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("life.json");
+    let mouse = FakeMouse(Arc::new(Mutex::new((level(82), 0))), Default::default());
+    let options = Options { push_every: Duration::from_millis(20), ..Options::from(&Settings::default()) };
+    let updater = Updater::new(mouse, FakeScreen::default(), options, BatteryLife::open(file.clone()));
+    let (events, inbox) = mpsc::channel();
+    let thread = std::thread::spawn(move || updater.run(inbox, |_| {}));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!file.exists());
+    events.send(Event::Quit).unwrap();
+    thread.join().unwrap();
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(saved.contains("MOUSE") && saved.contains("82"), "{saved}");
+    std::fs::remove_dir_all(folder).unwrap();
 }

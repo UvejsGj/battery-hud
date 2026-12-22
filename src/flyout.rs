@@ -1,11 +1,14 @@
 //! The window of the panel that opens near the clock. `panel` says what is in it.
 
+use crate::glide::{Glide, Light, Thing, light};
 use crate::menu::Action;
 use crate::paint::{Canvas, thin};
-use crate::panel::{Align, Area, Click, Colors, Font, Measure, Screen, Shape, View, WIDTH, place};
+use crate::panel::{Align, Area, Click, Color, Colors, Font, Measure, QUICK, Screen, Shape, View, WIDTH, place, rise};
 use crate::tray::{ICON, ICON_LOW};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
+use std::sync::mpsc::{Sender, channel};
+use std::thread;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -16,12 +19,23 @@ use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCWSTR, Result, w};
+use windows::core::{BOOL, HSTRING, PCWSTR, Result, w};
 
 const CLASS: PCWSTR = w!("Battery HUD panel");
 
 /// How far the panel stays away from the edges of the screen.
 const DISTANCE: f32 = 12.0;
+
+/// How far a page moves while the next one comes.
+const PAGE_WAY: f32 = 24.0;
+
+const OPENING_TIME: Duration = Duration::from_millis(180);
+const TURN_TIME: Duration = Duration::from_millis(600);
+
+/// The screen is ready for the next picture of something that moves.
+const NEXT_PICTURE: u32 = WM_APP;
+/// The timer for the light on the batteries that charge.
+const LIGHT: usize = 1;
 
 /// Clicking the tray icon takes the focus from the panel, which closes it before the click arrives.
 const JUST_CLOSED: Duration = Duration::from_millis(500);
@@ -30,7 +44,7 @@ const JUST_CLOSED: Duration = Duration::from_millis(500);
 #[derive(Clone, Copy)]
 pub struct Content {
     /// Both get the window that owns the panel.
-    pub view: fn(HWND, Screen, &Colors, Measure) -> View,
+    pub view: fn(HWND, Screen, &Colors, &mut Glide, Measure) -> View,
     /// Has to call `refresh` if something changed.
     pub act: fn(HWND, Action),
 }
@@ -40,8 +54,22 @@ struct Panel {
     owner: HWND,
     content: Content,
     look: Look,
+    glide: Glide,
+    opened: Instant,
     screen: Screen,
     view: View,
+    /// The view as it was drawn last. None if something changed since then.
+    picture: Option<Drawing>,
+    /// The page before this one, while it goes away.
+    leaving: Option<Leaving>,
+    /// The height of the window in pixels.
+    height: i32,
+    /// How much of the window can be seen, up to 255. None until Windows was told.
+    strength: Option<u8>,
+    /// Asks for `NEXT_PICTURE`. None if nothing ever moves.
+    screen_ready: Option<Sender<()>>,
+    /// Whether that was asked for and did not come yet.
+    asked: bool,
     /// The part of the screen that programs may use, and where the tray icon is.
     work: [i32; 4],
     icon: (i32, i32),
@@ -51,6 +79,15 @@ struct Panel {
     pressed: Option<Click>,
     /// What the keyboard chose. None while only the mouse is used.
     focused: Option<Click>,
+}
+
+struct Leaving {
+    picture: Drawing,
+    scrolled: i32,
+    /// How high the window was.
+    height: i32,
+    /// Whether the next page comes from the right.
+    forward: bool,
 }
 
 thread_local! {
@@ -87,8 +124,11 @@ pub fn open(owner: HWND, content: Content, icon: POINT) -> Result<()> {
             ..Default::default()
         };
         RegisterClassW(&class); // does nothing the second time
+        let moves = animations_are_on();
+        // Only a layered window can be see-through.
+        let layered = if moves { WS_EX_LAYERED } else { WINDOW_EX_STYLE::default() };
         let window = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | layered,
             CLASS,
             w!("Battery HUD"),
             WS_POPUP,
@@ -106,13 +146,24 @@ pub fn open(owner: HWND, content: Content, icon: POINT) -> Result<()> {
         set(window, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0);
         set(window, DWMWA_USE_IMMERSIVE_DARK_MODE, i32::from(dark));
 
+        let now = Instant::now();
+        let mut glide = Glide::new(moves, now);
+        glide.again(Thing::Panel, now, OPENING_TIME);
         PANEL.set(Some(Panel {
             window,
             owner,
             content,
             look: Look::new(dpi as f32 / 96.0, dark),
+            glide,
+            opened: now,
             screen: Screen::default(),
-            view: View { height: 0.0, shapes: Vec::new(), buttons: Vec::new() },
+            view: View { height: 0.0, shapes: Vec::new(), buttons: Vec::new(), lights: Vec::new() },
+            picture: None,
+            leaving: None,
+            height: 0,
+            strength: None,
+            screen_ready: moves.then(|| wait_for_screen(window)),
+            asked: false,
             work: [info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom],
             icon: (icon.x, icon.y),
             scrolled: 0,
@@ -141,25 +192,72 @@ pub fn close() {
 
 /// Shows what changed. Does nothing while the panel is closed.
 pub fn refresh() {
-    let place = with(|panel| {
-        let Panel { content, look, .. } = panel;
-        let measure = |text: &str, font| look.measure(text, font);
-        panel.view = (content.view)(panel.owner, panel.screen, look.colors, &measure);
-        let distance = look.pixels(DISTANCE);
-        let (width, full) = look.size(&panel.view);
-        let height = full.min(panel.work[3] - panel.work[1] - 2 * distance);
-        panel.scrolled = panel.scrolled.clamp(0, full - height);
-        let (x, y) = place(panel.work, panel.icon, (width, height), distance);
-        (panel.window, x, y, width, height)
-    });
-    if let Some((window, x, y, width, height)) = place {
-        let _ = unsafe { SetWindowPos(window, None, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS) };
-        redraw(window);
-        let _ = unsafe { UpdateWindow(window) }; // at once, or the old picture shows at the new place
+    let Some((window, (x, y, width, height), strength)) = with(|panel| panel.arrange(Instant::now())) else { return };
+    unsafe {
+        if let Some(strength) = strength {
+            let _ = SetLayeredWindowAttributes(window, COLORREF(0), strength, LWA_ALPHA);
+        }
+        let _ = SetWindowPos(window, None, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+        let _ = InvalidateRect(Some(window), None, false);
+        let _ = UpdateWindow(window); // at once, or the old picture shows at the new place
+    }
+    go_on(window);
+}
+
+/// Something moved in the meantime.
+fn show_next(window: HWND) {
+    if with(|panel| panel.glide.is_moving()) == Some(true) {
+        refresh();
+    } else {
+        // Only a light moves, which is not in the view.
+        let _ = unsafe { InvalidateRect(Some(window), None, false) };
+        let _ = unsafe { UpdateWindow(window) };
+        go_on(window);
     }
 }
 
+/// Makes sure that the next picture comes if something still moves.
+fn go_on(window: HWND) {
+    let wait = with(|panel| {
+        let wait = panel.next_picture(Instant::now());
+        if wait == Some(Duration::ZERO) && !panel.asked {
+            panel.asked = panel.screen_ready.as_ref().is_some_and(|ready| ready.send(()).is_ok());
+        }
+        wait
+    });
+    match wait.flatten() {
+        Some(wait) if !wait.is_zero() => _ = unsafe { SetTimer(Some(window), LIGHT, wait.as_millis() as u32, None) },
+        _ => _ = unsafe { KillTimer(Some(window), LIGHT) },
+    }
+}
+
+/// Windows tells when the screen has shown a picture. If the next one is made right then, it is ready in time. Waiting
+/// for that takes a while, so another thread does it. It ends with the panel.
+fn wait_for_screen(window: HWND) -> Sender<()> {
+    let (ask, asked) = channel();
+    let window = window.0 as isize;
+    thread::spawn(move || {
+        while asked.recv().is_ok() {
+            if unsafe { DwmFlush() }.is_err() {
+                thread::sleep(Duration::from_millis(16));
+            }
+            let _ = unsafe { PostMessageW(Some(HWND(window as _)), NEXT_PICTURE, WPARAM(0), LPARAM(0)) };
+        }
+    });
+    ask
+}
+
+/// People can turn them off in Windows, under Accessibility.
+fn animations_are_on() -> bool {
+    let mut on = BOOL::from(true);
+    let value = Some(&raw mut on as *mut c_void);
+    let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, value, Default::default()) };
+    on.as_bool()
+}
+
+/// The view has to be drawn again, because the mouse or the keyboard points at something else.
 fn redraw(window: HWND) {
+    with(|panel| panel.picture = None);
     let _ = unsafe { InvalidateRect(Some(window), None, false) };
 }
 
@@ -216,6 +314,11 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM
             // The window cannot be destroyed right now, because Windows is still changing the focus.
             WM_ACTIVATE if w.0 as u32 & 0xffff == WA_INACTIVE => post_close(window),
             WM_DISPLAYCHANGE => post_close(window),
+            NEXT_PICTURE => {
+                with(|panel| panel.asked = false);
+                show_next(window);
+            }
+            WM_TIMER if w.0 == LIGHT => show_next(window),
             // Also comes when the window opens on a screen with another scaling than the main one.
             WM_DPICHANGED if with(|panel| panel.look.scale) != Some((w.0 & 0xffff) as f32 / 96.0) => post_close(window),
             WM_DPICHANGED => {}
@@ -248,13 +351,16 @@ fn hover(window: HWND, find: impl FnOnce(&Panel) -> Option<Click>) {
 fn run(window: HWND, click: Click) {
     match click {
         Click::Open(screen) => {
-            with(|panel| (panel.screen, panel.scrolled) = (screen, 0));
+            with(|panel| panel.turn_to(screen, Instant::now()));
             refresh();
             // Who uses the keyboard goes on from the first button.
             with(|panel| panel.focused = panel.focused.take().and_then(|_| panel.view.next(None, true).cloned()));
             redraw(window);
         }
         Click::Do(action) => {
+            if action == Action::Refresh {
+                with(|panel| panel.glide.again(Thing::Refresh, Instant::now(), TURN_TIME));
+            }
             if let Some((act, owner)) = with(|panel| (panel.content.act, panel.owner)) {
                 act(owner, action);
             }
@@ -288,14 +394,90 @@ fn paint(window: HWND) {
     let mut paint = PAINTSTRUCT::default();
     let target = unsafe { BeginPaint(window, &mut paint) };
     with(|panel| {
-        let drawing = panel.look.draw(&panel.view, panel.hovered.as_ref(), panel.focused.as_ref());
+        let picture = panel.take_picture();
+        let moving = panel.moving_picture(&picture, Instant::now());
+        let (drawing, scrolled) = match &moving {
+            Some((drawing, scrolled)) => (drawing, *scrolled),
+            None => (&picture, panel.scrolled),
+        };
         let (width, height) = (drawing.width as i32, drawing.height as i32);
-        let _ = unsafe { BitBlt(target, 0, 0, width, height, Some(drawing.dc), 0, panel.scrolled, SRCCOPY) };
+        let _ = unsafe { BitBlt(target, 0, 0, width, height, Some(drawing.dc), 0, scrolled, SRCCOPY) };
+        panel.picture = Some(picture);
     });
     let _ = unsafe { EndPaint(window, &paint) };
 }
 
 impl Panel {
+    /// Makes the view for this moment. Returns the window, where it goes (left, top, width and height), and how much of
+    /// it can be seen from now on if that changed.
+    fn arrange(&mut self, now: Instant) -> (HWND, (i32, i32, i32, i32), Option<u8>) {
+        let Panel { content, look, glide, .. } = self;
+        glide.set_time(now);
+        let measure = |text: &str, font| look.measure(text, font);
+        self.view = (content.view)(self.owner, self.screen, look.colors, glide, &measure);
+        self.picture = Some(self.look.draw(&self.view, self.hovered.as_ref(), self.focused.as_ref()));
+
+        let distance = self.look.pixels(DISTANCE);
+        let (width, full) = self.look.size(&self.view);
+        self.height = full.min(self.work[3] - self.work[1] - 2 * distance);
+        self.scrolled = self.scrolled.clamp(0, full - self.height);
+        let part = self.glide.part(&Thing::Page);
+        self.leaving.take_if(|_| part == 1.0);
+        if let Some(leaving) = &self.leaving {
+            self.height = leaving.height + ((self.height - leaving.height) as f32 * part).round() as i32;
+        }
+
+        let part = self.glide.part(&Thing::Panel);
+        let (x, y) = place(self.work, self.icon, (width, self.height), distance);
+        let y = rise(self.work, y, self.height, part, distance);
+        let strength = (part * 255.0) as u8;
+        let changed = self.screen_ready.is_some() && self.strength != Some(strength);
+        self.strength = Some(strength);
+        (self.window, (x, y, width, self.height), changed.then_some(strength))
+    }
+
+    fn turn_to(&mut self, screen: Screen, now: Instant) {
+        let picture = self.take_picture();
+        let forward = screen != Screen::Devices;
+        self.leaving = Some(Leaving { picture, scrolled: self.scrolled, height: self.height, forward });
+        self.glide.again(Thing::Page, now, QUICK);
+        (self.screen, self.scrolled) = (screen, 0);
+    }
+
+    fn take_picture(&mut self) -> Drawing {
+        let picture = self.picture.take();
+        picture.unwrap_or_else(|| self.look.draw(&self.view, self.hovered.as_ref(), self.focused.as_ref()))
+    }
+
+    /// What the window shows while a page turns or a light runs, and how many of its lines are above the window.
+    fn moving_picture(&self, picture: &Drawing, now: Instant) -> Option<(Drawing, i32)> {
+        if let Some(Leaving { picture: old, scrolled, forward, .. }) = &self.leaving {
+            let (old, new) = ((old, *scrolled), (picture, self.scrolled));
+            return Some((self.look.turn(old, new, self.height, *forward, self.glide.part(&Thing::Page)), 0));
+        }
+        match light(now.saturating_duration_since(self.opened)) {
+            Light::At(at) if self.has_lights() => {
+                Some((self.look.light_up(picture, &self.view.lights, at), self.scrolled))
+            }
+            _ => None,
+        }
+    }
+
+    fn has_lights(&self) -> bool {
+        self.screen_ready.is_some() && !self.view.lights.is_empty()
+    }
+
+    /// How long to wait for the next picture, or None if everything is at rest.
+    fn next_picture(&self, now: Instant) -> Option<Duration> {
+        if self.glide.is_moving() {
+            return Some(Duration::ZERO);
+        }
+        self.has_lights().then(|| match light(now.saturating_duration_since(self.opened)) {
+            Light::At(_) => Duration::ZERO,
+            Light::In(wait) => wait,
+        })
+    }
+
     /// The position is in pixels of the window.
     fn click_at(&self, x: i32, y: i32) -> Option<Click> {
         let scale = self.look.scale;
@@ -372,19 +554,25 @@ impl Look {
 
         // Windows makes dark letters on a light ground too thin. So it draws them in white on black, which tells
         // how much of a pixel they cover.
-        let letters = Drawing::new(width, height);
+        let mut letters = Drawing::new(width, height);
+        let mut waiting: Vec<(Area, Color)> = Vec::new();
         unsafe { SetTextColor(letters.dc, COLORREF(0xff_ffff)) };
         for shape in &view.shapes {
             match shape {
                 Shape::Logo { area, low } => self.logo(drawing.dc, area, *low),
-                Shape::Text { text, area, font, align, wrap, .. } => unsafe {
+                Shape::Text { text, area, font, color, align, wrap } => unsafe {
+                    let place = Area { x: area.x - 1.0, width: area.width + 2.0, ..*area };
+                    if waiting.iter().any(|(other, _)| other.overlaps(&place)) {
+                        self.color(&mut drawing, &mut letters, &mut waiting);
+                    }
+                    waiting.push((place, *color));
                     SelectObject(letters.dc, self.fonts[*font as usize].into());
                     let mut text: Vec<u16> = text.encode_utf16().collect();
                     let mut format = DT_NOPREFIX;
                     format |= if *wrap { DT_WORDBREAK } else { DT_SINGLELINE | DT_VCENTER };
                     format |= match align {
                         Align::Left => DT_LEFT | DT_END_ELLIPSIS,
-                        // These always fit, but maybe not to the pixel. `stamp` takes one dot more on both sides.
+                        // These always fit, but maybe not to the pixel. So their place is one dot wider on both sides.
                         Align::Center => DT_CENTER | DT_NOCLIP,
                         Align::Right => DT_RIGHT | DT_NOCLIP,
                     };
@@ -393,13 +581,50 @@ impl Look {
                 _ => {}
             }
         }
+        self.color(&mut drawing, &mut letters, &mut waiting);
+        drawing
+    }
+
+    /// Puts the letters at these places into the picture, each place in its color. After that there are no letters.
+    fn color(&self, drawing: &mut Drawing, letters: &mut Drawing, places: &mut Vec<(Area, Color)>) {
         let _ = unsafe { GdiFlush() }; // before anyone looks at the pixels
-        let mut canvas = Canvas::new(drawing.pixels_mut(), width as usize, self.scale);
-        for shape in &view.shapes {
-            if let Shape::Text { area, color, .. } = shape {
-                let area = Area { x: area.x - 1.0, width: area.width + 2.0, ..*area };
-                canvas.stamp(&area, letters.pixels(), *color);
-            }
+        let width = drawing.width;
+        let mut canvas = Canvas::new(drawing.pixels_mut(), width, self.scale);
+        for (place, color) in places.drain(..) {
+            canvas.stamp(&place, letters.pixels(), color);
+        }
+        letters.pixels_mut().fill(0);
+    }
+
+    /// Between two pages, each with the number of its lines that are above the window. `part` goes from 0, which is
+    /// only the old page, to 1, which is only the new one.
+    pub fn turn(
+        &self,
+        (old, old_scrolled): (&Drawing, i32),
+        (new, new_scrolled): (&Drawing, i32),
+        height: i32,
+        forward: bool,
+        part: f32,
+    ) -> Drawing {
+        let ground = self.colors.panel & 0xff_ffff;
+        let mut drawing = Drawing::new(new.width as i32, height);
+        drawing.pixels_mut().fill(ground);
+        let way = self.pixels(PAGE_WAY) as f32 * if forward { 1.0 } else { -1.0 };
+        let (away, near) = ((-way * part).round() as i32, (way * (1.0 - part)).round() as i32);
+        let below = |page: &Drawing, scrolled: i32| scrolled as usize * page.width;
+        let mut canvas = Canvas::new(drawing.pixels_mut(), new.width, self.scale);
+        canvas.lay(&old.pixels()[below(old, old_scrolled)..], away, 1.0 - part, ground);
+        canvas.lay(&new.pixels()[below(new, new_scrolled)..], near, part, ground);
+        drawing
+    }
+
+    /// The same picture with a light on each of these areas.
+    fn light_up(&self, picture: &Drawing, lights: &[Area], at: f32) -> Drawing {
+        let mut drawing = Drawing::new(picture.width as i32, picture.height as i32);
+        drawing.pixels_mut().copy_from_slice(picture.pixels());
+        let mut canvas = Canvas::new(drawing.pixels_mut(), picture.width, self.scale);
+        for area in lights {
+            canvas.draw(&Shape::Light { area: *area, at });
         }
         drawing
     }

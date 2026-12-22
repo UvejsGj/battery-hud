@@ -24,7 +24,7 @@ can stay and open `battery-hud.exe`.
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/panel-dark.png">
-  <img src="assets/readme/panel-light.png" alt="Click the icon near the clock. Your batteries: a panel shows what is on your keyboard right now, and every device with its battery. The eye hides a device from the keyboard, and it stops warning you. Something missing? The app lists the devices it can see, and opens GitHub so you can tell me. Your settings: how often to switch devices, when to warn about a low battery, when to turn the keyboard screen off, tell when a battery is full, start with Windows, and look for updates. Changes apply right away.">
+  <img src="assets/readme/panel-light.png" alt="Click the icon near the clock. Your batteries: a panel shows what is on your keyboard right now, and every device with its battery. The eye hides a device from the keyboard, and it stops warning you. How long they last: the app learns it from your own use, and the first number takes a few hours. Something missing? The app lists the devices it can see, and opens GitHub so you can tell me. Your settings: how often to switch devices, when to warn about a low battery, when to turn the keyboard screen off, tell when a battery is full, start with Windows, and look for updates. Changes apply right away.">
 </picture></p>
 
 <p><picture>
@@ -70,6 +70,23 @@ The panel has the usual settings. For the others, edit `appsettings.json`, then 
 | `ScreenOffMinutes` | 5 | **Turn the keyboard screen off** in the panel. Any number works here, and 0 means never. |
 | `AirPods.MinRssi` | -65 | Ignore AirPods with a weaker signal than this (dBm) |
 | `AirPods.ModelId` | null | Only accept this model (decimal), to ignore other people's AirPods |
+
+</details>
+
+<details>
+<summary><b>How it knows the hours</b></summary>
+
+The app watches how long each percent lasts while your PC is on, and works out the rest from that. So it needs a little
+time first: about 4% of the battery, or two steps if the device only reports every 10%. With a mouse that lasts
+40 hours that's an hour or two, and with one that lasts 130 hours about five.
+
+- It's an estimate, and it means hours with the PC on. Time when the PC sleeps or is off does not count.
+- If you change something, such as the lights of your mouse, the number follows over the next 10% or so.
+- There are no hours while a device charges or is hidden, for devices that only report rough levels (such as 25%, 50%
+  and 75%), and for two devices with the same name.
+
+What it has learned is in `battery-life.json`, beside `appsettings.json`: the names of your devices and how fast their
+batteries drop. It stays on your PC. To start over, exit the app and delete the file.
 
 </details>
 
@@ -124,6 +141,7 @@ Good to know:
 - If **Do not disturb** is on in Windows, notifications only go to the notification center. The icon turns red anyway
   when a battery is low, until you charge the device. For AirPods, the emptier one in use counts.
 - Right-click the icon for a plain menu with the same settings.
+- The panel does not move if **Animation effects** are off in the Windows settings, under **Accessibility**.
 - Opening the app again while it runs opens the panel.
 - Beta 5 and older cannot update themselves. Run the installer instead, it keeps your settings.
 
@@ -132,7 +150,9 @@ Good to know:
 <details>
 <summary><b>Remove the app</b></summary>
 
-Uninstall **Battery HUD** in the Windows settings, under **Apps**. That also deletes its settings and the problem log.
+Uninstall **Battery HUD** in the Windows settings, under **Apps**. That also deletes its settings,
+the problem log and what it has learned about your batteries. If you installed beta 10 and then updated in the app, the
+small file `battery-life.json` stays in `%LOCALAPPDATA%\Programs\Battery HUD`. You can delete that folder.
 
 If you use the zip: turn off **Start with Windows** in the settings, choose **Exit** and delete the folder.
 

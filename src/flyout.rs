@@ -29,13 +29,15 @@ const JUST_CLOSED: Duration = Duration::from_millis(500);
 /// Who fills the panel, and does what the user chooses in it.
 #[derive(Clone, Copy)]
 pub struct Content {
-    pub view: fn(Screen, &Colors, Measure) -> View,
-    /// Gets the window that owns the panel. Has to call `refresh` if something changed.
+    /// Both get the window that owns the panel.
+    pub view: fn(HWND, Screen, &Colors, Measure) -> View,
+    /// Has to call `refresh` if something changed.
     pub act: fn(HWND, Action),
 }
 
 struct Panel {
     window: HWND,
+    owner: HWND,
     content: Content,
     look: Look,
     screen: Screen,
@@ -108,6 +110,7 @@ pub fn open(owner: HWND, content: Content) -> Result<()> {
 
         PANEL.set(Some(Panel {
             window,
+            owner,
             content,
             look: Look::new(dpi as f32 / 96.0, dark),
             screen: Screen::default(),
@@ -142,7 +145,8 @@ pub fn close() {
 pub fn refresh() {
     let place = with(|panel| {
         let Panel { content, look, .. } = panel;
-        panel.view = (content.view)(panel.screen, look.colors, &|text, font| look.measure(text, font));
+        let measure = |text: &str, font| look.measure(text, font);
+        panel.view = (content.view)(panel.owner, panel.screen, look.colors, &measure);
         let distance = look.pixels(DISTANCE);
         let (width, full) = look.size(&panel.view);
         let height = full.min(panel.work[3] - panel.work[1] - 2 * distance);
@@ -253,8 +257,7 @@ fn run(window: HWND, click: Click) {
             redraw(window);
         }
         Click::Do(action) => {
-            let owner = unsafe { GetWindow(window, GW_OWNER) }.unwrap_or_default();
-            if let Some(act) = with(|panel| panel.content.act) {
+            if let Some((act, owner)) = with(|panel| (panel.content.act, panel.owner)) {
                 act(owner, action);
             }
         }

@@ -5,12 +5,15 @@ use crate::settings::{Change, Settings};
 /// The usual choices.
 pub const PAGE_SECONDS: [u64; 3] = [3, 5, 10];
 pub const LOW_BATTERY: [u8; 3] = [0, 10, 20];
+pub const SCREEN_OFF: [u64; 3] = [0, 5, 15];
 
 pub struct Menu {
     pub settings: Settings,
     /// The names of all devices that were found so far.
     pub devices: Vec<String>,
     pub update: Update,
+    /// What can be sent to GitHub, or None until it was collected.
+    pub facts: Option<Vec<String>>,
 }
 
 /// What the menu says about a newer version of the app.
@@ -35,6 +38,8 @@ pub enum Action {
     Update,
     Change(Change),
     Autostart,
+    /// Tell GitHub what is missing.
+    OpenIssue,
     Exit,
 }
 
@@ -57,6 +62,15 @@ impl Menu {
             Item::Group {
                 text: "Low battery warning".into(),
                 items: choices(LOW_BATTERY, settings.low_battery_percent, percent, Change::LowBattery),
+            },
+            choice(
+                "Tell when a battery is full",
+                settings.notify_when_full,
+                Action::Change(Change::NotifyWhenFull),
+            ),
+            Item::Group {
+                text: "Turn the keyboard screen off".into(),
+                items: choices(SCREEN_OFF, settings.screen_off_minutes, after, Change::ScreenOff),
             },
             choice("Look for updates", settings.check_for_updates, Action::Change(Change::CheckForUpdates)),
             choice("Start with Windows", autostart, Action::Autostart),
@@ -82,6 +96,14 @@ fn choice(text: impl Into<String>, ticked: bool, action: Action) -> Item {
 fn choices<N: Copy + Ord>(usual: [N; 3], current: N, text: fn(N) -> String, change: fn(N) -> Change) -> Vec<Item> {
     let item = |n| choice(text(n), n == current, Action::Change(change(n)));
     numbers(usual, current).into_iter().map(item).collect()
+}
+
+fn after(minutes: u64) -> String {
+    match minutes {
+        0 => "Never".into(),
+        1 => "After 1 minute away".into(),
+        _ => format!("After {minutes} minutes away"),
+    }
 }
 
 /// The usual numbers, and the current one if the settings file has another.

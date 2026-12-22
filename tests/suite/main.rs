@@ -1,9 +1,12 @@
 mod airpods;
+mod away;
 mod bluetooth;
 mod display;
 mod flyout;
+mod full_battery;
 mod gamesense;
 mod hidpp;
+mod issue;
 mod keyboard;
 mod logitech;
 mod low_battery;

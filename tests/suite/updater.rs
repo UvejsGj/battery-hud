@@ -66,6 +66,12 @@ fn device(name: &str, percent: u8) -> Other {
     Other { kind: Kind::Keyboard, status: DeviceStatus { level: level(percent), name: Some(name.into()) } }
 }
 
+/// Nobody is there, or someone came back. Also returns what hears when that was done.
+fn away(away: bool) -> (Event, mpsc::Receiver<()>) {
+    let (done, hears) = mpsc::channel();
+    (Event::Away { away, done }, hears)
+}
+
 fn names(entries: &[Entry]) -> Vec<&str> {
     entries.iter().map(Entry::name).collect()
 }
@@ -347,4 +353,109 @@ fn the_page_exists_when_devices_go_away() {
     updater.handle([Event::Others(vec![device("G915", 60)])], start + secs(6));
     let page = updater.report(start + secs(6)).page;
     assert_eq!((names(&page.entries), page.number, page.count), (vec!["MOUSE", "G915"], 0, 1));
+}
+
+#[test]
+fn the_screen_is_dark_while_nobody_is_there() {
+    let (_, screen, mut updater) = setup(5);
+    let start = Instant::now();
+    updater.tick(start);
+    assert!(updater.handle([away(true).0], start));
+    updater.tick(start + secs(5));
+    updater.handle([Event::Others(vec![device("G915", 60)])], start + secs(6)); // the levels go on changing
+    assert_eq!(screen.shown()[1..], [["", ""], ["", ""]]);
+
+    assert!(updater.handle([away(false).0], start + secs(7)));
+    assert_eq!(screen.shown().last().unwrap(), &["MOUSE 82%", "G915 60%"]);
+}
+
+/// The screen would be on again for a moment otherwise.
+#[test]
+fn a_mouse_that_reports_a_change_does_not_switch_the_screen_on() {
+    let (mouse, screen, mut updater) = setup(5);
+    let start = Instant::now();
+    updater.tick(start);
+    updater.handle([away(true).0], start);
+    mouse.set(level(5));
+    updater.handle([Event::Mouse], start + secs(1));
+    assert_eq!(screen.shown().last().unwrap(), &["", ""]);
+    assert_eq!(updater.report(start + secs(1)).warnings, [("MOUSE".to_string(), 5)], "Windows can still tell");
+}
+
+#[test]
+fn starts_with_the_first_page_when_someone_comes_back() {
+    let (_, screen, mut updater) = setup(5);
+    let start = Instant::now();
+    updater.handle([Event::Mouse, Event::Others(vec![device("A", 1), device("B", 2)])], start);
+    updater.handle([away(true).0], start);
+    updater.tick(start + secs(5));
+    updater.handle([away(false).0], start + secs(6));
+    assert_eq!(screen.shown().last().unwrap(), &["MOUSE 82%", "A 1%"]);
+}
+
+/// Windows only waits a moment before it falls asleep.
+#[test]
+fn tells_when_the_screen_is_dark() {
+    let (_, screen, mut updater) = setup(5);
+    let (event, done) = away(true);
+    assert_eq!(done.try_recv(), Err(mpsc::TryRecvError::Empty));
+    updater.handle([event], Instant::now());
+    assert_eq!(done.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    assert_eq!(screen.shown(), [["", ""]]);
+}
+
+/// The PC may be asleep right after that, and the old picture would stay on the screen.
+#[test]
+fn does_not_say_so_before_the_screen_got_it() {
+    struct SlowScreen(mpsc::Receiver<()>, mpsc::Sender<bool>);
+    impl Display for SlowScreen {
+        fn show(&mut self, _: &Page) -> bool {
+            self.1.send(self.0.try_recv() == Err(mpsc::TryRecvError::Empty)).unwrap();
+            true
+        }
+    }
+    let (event, done) = away(true);
+    let (sender, still_waiting) = mpsc::channel();
+    let options = Options::from(&Settings::default());
+    Updater::new(setup(5).0, SlowScreen(done, sender), options).handle([event], Instant::now());
+    assert_eq!(still_waiting.try_iter().collect::<Vec<_>>(), [true]);
+}
+
+#[test]
+fn the_picture_moves_once_a_minute() {
+    let (_, _, mut updater) = setup(5);
+    let start = Instant::now();
+    let mut step_after = |seconds| {
+        updater.tick(start + secs(seconds));
+        updater.report(start + secs(seconds)).page.step
+    };
+    assert_eq!([0, 5, 55].map(&mut step_after), [0, 0, 0]);
+    assert_eq!([61, 65, 122, 185].map(&mut step_after), [1, 1, 2, 3]);
+}
+
+/// The names of the full batteries after the mouse has charged.
+fn full_after_charging(settings: Settings) -> Vec<String> {
+    let (mouse, _, mut updater) = setup(5);
+    let start = Instant::now();
+    updater.handle([Event::Options(Options::from(&settings))], start);
+    mouse.set(charging(99));
+    updater.handle([Event::Mouse], start);
+    assert!(updater.report(start).full.is_empty());
+    mouse.set(charging(100));
+    updater.handle([Event::Mouse], start);
+    let full = updater.report(start).full;
+    assert!(updater.report(start).full.is_empty(), "only once");
+    full
+}
+
+#[test]
+fn tells_which_batteries_are_full() {
+    assert_eq!(full_after_charging(Settings::default()), ["MOUSE"]);
+}
+
+#[test]
+fn nobody_hears_about_full_batteries_that_are_hidden_or_when_it_is_switched_off() {
+    let hidden_devices = vec!["MOUSE".into()];
+    assert!(full_after_charging(Settings { hidden_devices, ..Settings::default() }).is_empty());
+    assert!(full_after_charging(Settings { notify_when_full: false, ..Settings::default() }).is_empty());
 }

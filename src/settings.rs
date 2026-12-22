@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::time::Duration;
 
 /// Missing values keep their defaults.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -18,6 +19,10 @@ pub struct Settings {
     pub hidden_devices: Vec<String>,
     /// 0 means no warning.
     pub low_battery_percent: u8,
+    /// Whether to tell when a battery is done charging.
+    pub notify_when_full: bool,
+    /// How long the keyboard screen stays on when nobody is there. 0 means always.
+    pub screen_off_minutes: u64,
     pub air_pods: AirPodsSettings,
 }
 
@@ -40,6 +45,8 @@ impl Default for Settings {
             check_for_updates: true,
             hidden_devices: Vec::new(),
             low_battery_percent: 20,
+            notify_when_full: true,
+            screen_off_minutes: 5,
             air_pods: AirPodsSettings::default(),
         }
     }
@@ -59,6 +66,10 @@ pub enum Change {
     PageSeconds(u64),
     LowBattery(u8),
     /// On or off.
+    NotifyWhenFull,
+    /// In minutes.
+    ScreenOff(u64),
+    /// On or off.
     CheckForUpdates,
 }
 
@@ -76,6 +87,11 @@ impl Settings {
         }
     }
 
+    /// How long nobody has to be there before the keyboard screen goes off.
+    pub fn screen_off(&self) -> Option<Duration> {
+        (self.screen_off_minutes > 0).then(|| Duration::from_secs(self.screen_off_minutes.saturating_mul(60)))
+    }
+
     fn apply(&mut self, change: &Change) {
         match change {
             Change::ShowDevice(name) => match self.hidden_devices.iter().position(|hidden| hidden == name) {
@@ -84,6 +100,8 @@ impl Settings {
             },
             Change::PageSeconds(seconds) => self.page_seconds = *seconds,
             Change::LowBattery(percent) => self.low_battery_percent = *percent,
+            Change::NotifyWhenFull => self.notify_when_full = !self.notify_when_full,
+            Change::ScreenOff(minutes) => self.screen_off_minutes = *minutes,
             Change::CheckForUpdates => self.check_for_updates = !self.check_for_updates,
         }
     }

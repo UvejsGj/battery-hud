@@ -67,6 +67,15 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
         move |mouse| _ = events.send(Event::Moved(mouse))
     };
 
+    let away = {
+        let events = events.clone();
+        move |away| {
+            let (done, is_done) = channel();
+            _ = events.send(Event::Away { away, done });
+            is_done
+        }
+    };
+
     let (update_orders, orders) = channel();
     let update = {
         let update_orders = update_orders.clone();
@@ -85,6 +94,7 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
     let handlers = Handlers {
         refresh: Box::new(refresh),
         mouse_used: Box::new(mouse_used),
+        away: Box::new(away),
         update: Box::new(update),
         change: Box::new(change),
     };
@@ -109,10 +119,12 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
     let (done, finished) = channel();
     std::thread::spawn(move || {
         Updater::new(mouse, screen, options).run(inbox, |report| {
-            let warning = (!report.warnings.is_empty()).then(|| display::warning(&report.warnings));
+            let (warning, full) = (display::warning(&report.warnings), report.full.join("\n"));
             tray.show(report);
-            if let Some(warning) = warning {
-                tray.notify("Low battery", &warning);
+            for (title, text) in [("Low battery", warning), ("Fully charged", full)] {
+                if !text.is_empty() {
+                    tray.notify(title, &text);
+                }
             }
         });
         _ = done.send(());

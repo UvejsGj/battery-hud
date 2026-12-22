@@ -8,6 +8,13 @@ pub const HEIGHT: usize = 40;
 /// One bit for every dot, row by row, with the leftmost dot in the highest bit.
 pub type Picture = [u8; WIDTH * HEIGHT / 8];
 
+/// Where the picture stands after each step, to the right and down. It has to walk around a little, because dots that
+/// are always on get darker than the others. This is all the room it has.
+const WALK: [(i32, i32); 10] =
+    [(0, 0), (1, 0), (1, -1), (0, -1), (-1, -1), (-2, -1), (-3, -1), (-3, 0), (-2, 0), (-1, 0)];
+/// After this many steps the picture is where it was.
+pub const STEPS: usize = WALK.len();
+
 /// Everything starts here.
 const LEFT: i32 = 4;
 /// Behind the name of a device that charges.
@@ -41,7 +48,8 @@ pub fn draw(page: &Page) -> Picture {
     if paged {
         canvas.squares(page.number, page.count as i32);
     }
-    canvas.picture()
+    let (right, down) = WALK[page.step % STEPS];
+    canvas.moved(right, down).picture()
 }
 
 struct Canvas([[bool; WIDTH]; HEIGHT]);
@@ -246,6 +254,16 @@ impl Canvas {
             self.fill(124, y, 3, 3, true);
             self.dot(125, y + 1, index as usize == number);
         }
+    }
+
+    fn moved(&self, right: i32, down: i32) -> Self {
+        let mut moved = Self([[false; WIDTH]; HEIGHT]);
+        for (row, y) in self.0.iter().zip(0..) {
+            for (dot, x) in row.iter().zip(0..) {
+                moved.dot(x + right, y + down, *dot);
+            }
+        }
+        moved
     }
 
     fn picture(&self) -> Picture {

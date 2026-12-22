@@ -135,11 +135,12 @@ fn the_ring_of_the_keyboard_has_no_gaps() {
 
 #[test]
 fn draws_the_whole_panel_at_any_scale() {
-    let menu = Menu { settings: Settings::default(), devices: Vec::new(), update: Update::Available("1.0".into()) };
+    let update = Update::Available("1.0".into());
+    let menu = Menu { settings: Settings::default(), devices: Vec::new(), update, facts: Some(vec!["A fact".into()]) };
     for (scale, dark) in [(1.0, false), (1.25, true), (1.5, false), (2.0, true)] {
         let look = Look::new(scale, dark);
         let measure = |text: &str, font: Font| look.measure(text, font);
-        for screen in [Screen::Devices, Screen::Settings] {
+        for screen in [Screen::Devices, Screen::Settings, Screen::Missing] {
             let view = view(screen, &menu, &Report::default(), false, look.colors, &measure);
             let drawing = look.draw(&view, Some(&Click::Do(Action::Refresh)), None);
             assert_eq!(drawing.width, (WIDTH * scale) as usize);

@@ -37,7 +37,7 @@ impl fmt::Display for Entry {
     }
 }
 
-/// What is on the keyboard screen at one moment.
+/// What is on the keyboard screen at one moment. The default is a dark screen.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
     /// Two at most.
@@ -47,6 +47,8 @@ pub struct Page {
     pub count: usize,
     /// From here on a level stands out. 0 means never.
     pub low_battery: u8,
+    /// How often the picture has moved, so that it does not burn in.
+    pub step: usize,
 }
 
 /// One entry for every device, starting with the mouse. AirPods are left out once their values are older than

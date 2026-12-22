@@ -4,7 +4,7 @@ use battery_hud::settings::{Change, Settings};
 fn menu(devices: &[&str], change: impl Fn(&mut Settings)) -> Menu {
     let mut settings = Settings::default();
     change(&mut settings);
-    Menu { settings, devices: devices.iter().map(|name| name.to_string()).collect(), update: Update::None }
+    Menu { settings, devices: devices.iter().map(|name| name.to_string()).collect(), update: Update::None, facts: None }
 }
 
 /// The menu as text: `*` for a tick, `(...)` for grey, and what is in a group indented.
@@ -57,6 +57,11 @@ fn everything_is_in_the_menu() {
         "  Off",
         "  10%",
         "  *20%",
+        "*Tell when a battery is full",
+        "Turn the keyboard screen off >",
+        "  Never",
+        "  *After 5 minutes away",
+        "  After 15 minutes away",
         "*Look for updates",
         "*Start with Windows",
         "Exit",
@@ -72,6 +77,9 @@ fn every_choice_does_what_it_says() {
     assert_eq!(of("3 seconds"), Action::Change(Change::PageSeconds(3)));
     assert_eq!(of("Off"), Action::Change(Change::LowBattery(0)));
     assert_eq!(of("10%"), Action::Change(Change::LowBattery(10)));
+    assert_eq!(of("Tell when a battery is full"), Action::Change(Change::NotifyWhenFull));
+    assert_eq!(of("Never"), Action::Change(Change::ScreenOff(0)));
+    assert_eq!(of("After 15 minutes away"), Action::Change(Change::ScreenOff(15)));
     assert_eq!(of("Look for updates"), Action::Change(Change::CheckForUpdates));
     assert_eq!(of("Start with Windows"), Action::Autostart);
     assert_eq!(of("Exit"), Action::Exit);
@@ -88,9 +96,11 @@ fn a_hidden_device_that_is_away_is_still_listed() {
 /// They can be set in the file.
 #[test]
 fn other_values_from_the_file_are_offered_too() {
-    let menu = menu(&[], |s| (s.page_seconds, s.low_battery_percent) = (7, 35));
+    let menu = menu(&[], |s| (s.page_seconds, s.low_battery_percent, s.screen_off_minutes) = (7, 35, 1));
     assert_eq!(group(&menu, "Switch devices every"), ["3 seconds", "5 seconds", "*7 seconds", "10 seconds"]);
     assert_eq!(group(&menu, "Low battery warning"), ["Off", "10%", "20%", "*35%"]);
+    let off = ["Never", "*After 1 minute away", "After 5 minutes away", "After 15 minutes away"];
+    assert_eq!(group(&menu, "Turn the keyboard screen off"), off);
 }
 
 #[test]

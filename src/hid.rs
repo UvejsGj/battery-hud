@@ -24,6 +24,8 @@ use windows::core::PCWSTR;
 /// Pages from here on are for the maker's own messages.
 const VENDOR_PAGE: u16 = 0xFF00;
 const SHARE_READ_WRITE: u32 = 3;
+/// Like `BLUETOOTH`, for devices without Low Energy.
+const OLDER_BLUETOOTH: &str = "{00001124-";
 
 type Listener = Arc<Mutex<Option<OnReport>>>;
 
@@ -79,6 +81,56 @@ pub fn open_features(maker: u16, length: usize) -> Vec<Box<dyn razer::Port>> {
         .collect()
 }
 
+/// A model that is connected, as someone needs to know it who wants to read its battery.
+#[derive(Clone, Debug)]
+pub struct Product {
+    pub maker: u16,
+    pub product: u16,
+    pub bluetooth: bool,
+    /// None with Bluetooth, because that name can be the user's own.
+    pub name: Option<String>,
+    /// The ways for the maker's own messages: the USB interface, the page, and how long the messages are.
+    pub channels: Vec<String>,
+}
+
+/// Everything on USB and Bluetooth, also from makers that this app does not know.
+pub fn products() -> Vec<Product> {
+    let mut products: Vec<Product> = Vec::new();
+    for device in device_paths().into_iter().filter_map(Device::query) {
+        let path = device.path.to_ascii_lowercase();
+        let bluetooth = path.contains(BLUETOOTH) || path.contains(OLDER_BLUETOOTH);
+        if !bluetooth && !path.contains("#vid_") {
+            continue; // a part of the PC, such as its touchpad
+        }
+        let same = |p: &Product| (p.maker, p.product, p.bluetooth) == (device.maker, device.product, bluetooth);
+        let index = products.iter().position(same).unwrap_or_else(|| {
+            let (maker, product) = (device.maker, device.product);
+            products.push(Product { maker, product, bluetooth, name: None, channels: Vec::new() });
+            products.len() - 1
+        });
+        let product = &mut products[index];
+        if product.name.is_none() && !bluetooth {
+            product.name = open_without_access(&device.path).ok().and_then(|file| name(&file));
+        }
+        if device.page >= VENDOR_PAGE {
+            let interface = path.split_once("&mi_").and_then(|(_, rest)| rest.get(..2)).unwrap_or("--");
+            let Device { page, input, output, feature, .. } = device;
+            product.channels.push(format!("{interface} {page:04x} {input}/{output}/{feature}"));
+        }
+    }
+    products
+}
+
+/// What the maker calls it.
+fn name(file: &File) -> Option<String> {
+    let mut name = [0u16; 127]; // the longest one that USB allows
+    let handle = HANDLE(file.as_raw_handle());
+    let size = size_of_val(&name) as u32;
+    let found = unsafe { HidD_GetProductString(handle, name.as_mut_ptr().cast::<c_void>(), size) != 0 };
+    let length = name.iter().position(|c| *c == 0).unwrap_or(name.len());
+    found.then(|| String::from_utf16_lossy(&name[..length]))
+}
+
 struct FeaturePort {
     product: u16,
     file: File,
@@ -90,12 +142,7 @@ impl razer::Port for FeaturePort {
     }
 
     fn name(&self) -> Option<String> {
-        let mut name = [0u16; 127]; // the longest one that USB allows
-        let handle = HANDLE(self.file.as_raw_handle());
-        let size = size_of_val(&name) as u32;
-        let found = unsafe { HidD_GetProductString(handle, name.as_mut_ptr().cast::<c_void>(), size) != 0 };
-        let length = name.iter().position(|c| *c == 0).unwrap_or(name.len());
-        found.then(|| String::from_utf16_lossy(&name[..length]))
+        name(&self.file)
     }
 
     fn set(&self, report: &[u8]) -> bool {
@@ -211,6 +258,7 @@ impl Reader {
 
 struct Device {
     path: String,
+    maker: u16,
     product: u16,
     page: u16,
     input: usize,
@@ -219,15 +267,14 @@ struct Device {
 }
 
 impl Device {
-    /// Returns None for devices of other makers.
-    fn query(path: String, maker: u16) -> Option<Self> {
+    fn query(path: String) -> Option<Self> {
         let file = open_without_access(&path).ok()?;
         let handle = HANDLE(file.as_raw_handle());
         let mut attributes =
             HIDD_ATTRIBUTES { Size: size_of::<HIDD_ATTRIBUTES>() as u32, ..Default::default() };
         let mut caps = HIDP_CAPS::default();
         unsafe {
-            if HidD_GetAttributes(handle, &mut attributes) == 0 || attributes.VendorID != maker {
+            if HidD_GetAttributes(handle, &mut attributes) == 0 {
                 return None;
             }
             let mut description = PHIDP_PREPARSED_DATA::default();
@@ -242,6 +289,7 @@ impl Device {
         }
         Some(Self {
             path,
+            maker: attributes.VendorID,
             product: attributes.ProductID,
             page: caps.UsagePage,
             input: caps.InputReportByteLength.into(),
@@ -267,7 +315,7 @@ fn open_without_access(path: &str) -> std::io::Result<File> {
 }
 
 fn devices(maker: u16) -> impl Iterator<Item = Device> {
-    device_paths().into_iter().filter_map(move |path| Device::query(path, maker))
+    device_paths().into_iter().filter_map(Device::query).filter(move |device| device.maker == maker)
 }
 
 /// The paths of all connected HID devices.

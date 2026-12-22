@@ -1,7 +1,7 @@
 //! What is in the panel that opens near the clock. `flyout` shows it and passes on the clicks.
 
 use crate::display::{self, Entry};
-use crate::menu::{Action, LOW_BATTERY, Menu, PAGE_SECONDS, Update, numbers, percent};
+use crate::menu::{Action, LOW_BATTERY, Menu, PAGE_SECONDS, SCREEN_OFF, Update, numbers, percent};
 use crate::model::{Kind, Level};
 use crate::paint::Icon;
 use crate::picture::{self, Picture};
@@ -18,12 +18,14 @@ const GAP: f32 = 12.0;
 const TEXT: f32 = LEFT + 46.0;
 const TEXT_END: f32 = LEFT + 278.0;
 
-/// The two pages of the panel.
+/// The pages of the panel.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Screen {
     #[default]
     Devices,
     Settings,
+    /// For telling GitHub what is missing.
+    Missing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -206,6 +208,7 @@ pub fn view(
     match screen {
         Screen::Devices => view.devices(menu, report),
         Screen::Settings => view.settings(&menu.settings, autostart),
+        Screen::Missing => view.missing(menu.facts.as_deref()),
     }
     View { height: view.y - GAP + LEFT, shapes: view.shapes, buttons: view.buttons }
 }
@@ -236,15 +239,26 @@ impl Builder<'_> {
 
         if report.all.iter().all(|entry| entry.name.is_none()) {
             let help = "Switch your mouse on, or check that its receiver is plugged in.";
-            return self.message("No devices found yet", help);
-        }
-        if report.reached {
-            self.keyboard(report);
+            self.message("No devices found yet", help, 2);
         } else {
-            let help = "You still see your batteries here. Plug the keyboard in to see them there too.";
-            self.message("No keyboard with a screen found", help);
+            if report.reached {
+                self.keyboard(report);
+            } else {
+                let help = "You still see your batteries here. Plug the keyboard in to see them there too.";
+                self.message("No keyboard with a screen found", help, 2);
+            }
+            self.device_card(menu, report);
         }
 
+        const LINK: &str = "Something missing?";
+        let width = (self.measure)(LINK, Font::Small) + 24.0;
+        let link = area(LEFT + (INNER - width) / 2.0, self.y - 4.0, width, 28.0);
+        self.text(LINK, link, Font::Small, self.colors.text2, Align::Center);
+        self.button(link, 4.0, Click::Open(Screen::Missing));
+        self.y += 24.0 + GAP;
+    }
+
+    fn device_card(&mut self, menu: &Menu, report: &Report) {
         let hidden = |entry: &Entry| menu.settings.hidden_devices.iter().any(|name| name == entry.name());
         let height = |entry: &Entry| if entry.parts.is_some() && !hidden(entry) { 74.0 } else { 56.0 };
         let rows: Vec<f32> = report.all.iter().map(height).collect();
@@ -297,19 +311,20 @@ impl Builder<'_> {
         self.y += 126.0 + GAP;
     }
 
-    fn message(&mut self, title: &str, help: &str) {
-        self.card(&[92.0]);
+    fn message(&mut self, title: &str, help: &str, lines: u8) {
+        let help_height = 19.0 * f32::from(lines);
+        self.card(&[54.0 + help_height]);
         let y = self.y;
         self.text(title, area(LEFT + 17.0, y + 16.0, 294.0, 18.0), Font::Strong, self.colors.text, Align::Left);
         self.shapes.push(Shape::Text {
             text: help.into(),
-            area: area(LEFT + 17.0, y + 38.0, 294.0, 38.0),
+            area: area(LEFT + 17.0, y + 38.0, 294.0, help_height),
             font: Font::Normal,
             color: self.colors.text2,
             align: Align::Left,
             wrap: true,
         });
-        self.y += 93.0 + GAP;
+        self.y += 55.0 + help_height + GAP;
     }
 
     fn device(&mut self, entry: &Entry, height: f32, hidden: bool, low_battery: u8) {
@@ -374,13 +389,60 @@ impl Builder<'_> {
         }
     }
 
+    /// The top of the pages that the first one leads to.
+    fn back(&mut self, title: &str) {
+        self.icon_button(Icon::Back, LEFT, self.y, self.colors.text, Click::Open(Screen::Devices));
+        self.text(title, area(LEFT + 40.0, self.y, 280.0, 32.0), Font::Title, self.colors.text, Align::Left);
+        self.y += 32.0 + GAP;
+    }
+
+    fn missing(&mut self, facts: Option<&[String]>) {
+        const LINE: f32 = 16.0;
+        let colors = self.colors;
+        self.back("Something missing?");
+        let help = "Your browser opens with the text below. Add what is missing, then send it there. \
+                    You need a GitHub account.";
+        self.message("Report it on GitHub", help, 3);
+
+        let lines: Vec<String> = match facts {
+            Some(facts) => facts.iter().flat_map(|fact| self.lines(fact, Font::Small, 294.0)).collect(),
+            None => vec!["Looking for your devices...".into()],
+        };
+        let height = 24.0 + LINE * lines.len() as f32;
+        self.card(&[height]);
+        for (index, line) in lines.iter().enumerate() {
+            let place = area(LEFT + 17.0, self.y + 12.0 + LINE * index as f32, 294.0, LINE);
+            self.text(line, place, Font::Small, colors.text, Align::Left);
+        }
+        self.y += height + 1.0 + GAP;
+
+        if facts.is_some() {
+            let button = area(LEFT, self.y, INNER, 36.0);
+            self.fill(button, 4.0, colors.ok);
+            self.text("Open GitHub", button, Font::Strong, colors.on_accent, Align::Center);
+            self.button(button, 4.0, Click::Do(Action::OpenIssue));
+            self.y += 36.0 + GAP;
+        }
+    }
+
+    /// Breaks a text between words, so that every line is at most this wide.
+    fn lines(&self, text: &str, font: Font, width: f32) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        for word in text.split(' ') {
+            let longer = lines.last().map(|line| format!("{line} {word}"));
+            match longer.filter(|line| (self.measure)(line, font) <= width) {
+                Some(longer) => *lines.last_mut().expect("there is one to make longer") = longer,
+                None => lines.push(word.into()),
+            }
+        }
+        lines
+    }
+
     fn settings(&mut self, settings: &Settings, autostart: bool) {
         let colors = self.colors;
-        self.icon_button(Icon::Back, LEFT, self.y, colors.text, Click::Open(Screen::Devices));
-        self.text("Settings", area(LEFT + 40.0, self.y, 280.0, 32.0), Font::Title, colors.text, Align::Left);
-        self.y += 32.0 + GAP;
+        self.back("Settings");
 
-        self.card(&[105.0, 105.0]);
+        self.card(&[105.0; 3]);
         self.choices(
             ("Switch devices every", "If you have more than two"),
             numbers(PAGE_SECONDS, settings.page_seconds),
@@ -395,9 +457,18 @@ impl Builder<'_> {
             percent,
             Change::LowBattery,
         );
+        self.choices(
+            ("Turn the keyboard screen off", "When you are away, and while the PC is locked"),
+            numbers(SCREEN_OFF, settings.screen_off_minutes),
+            settings.screen_off_minutes,
+            |minutes| if minutes == 0 { "Never".into() } else { format!("{minutes} min") },
+            Change::ScreenOff,
+        );
         self.y += GAP;
 
-        self.card(&[40.0, 55.0]);
+        self.card(&[40.0, 40.0, 55.0]);
+        let tell = Action::Change(Change::NotifyWhenFull);
+        self.switch("Tell when a battery is full", None, settings.notify_when_full, tell);
         self.switch("Start with Windows", None, autostart, Action::Autostart);
         let look = Action::Change(Change::CheckForUpdates);
         self.switch("Look for updates", Some("Asks GitHub once a day"), settings.check_for_updates, look);

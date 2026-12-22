@@ -1,6 +1,6 @@
 use battery_hud::web::get;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
@@ -62,8 +62,10 @@ fn a_download_that_stops_halfway_is_an_error() {
 
 #[test]
 fn no_connection_is_an_error() {
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(); // free again now
-    let error = get(&format!("http://127.0.0.1:{port}")).unwrap_err().to_string();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let taken = client.local_addr().unwrap(); // nobody listens there, and nobody else can start to
+    let error = get(&format!("http://{taken}")).unwrap_err().to_string();
     assert!(error.ends_with("could not be downloaded (error 12029)."), "{error}"); // Windows has no text for it
     assert!(get("not an address").is_err());
 }

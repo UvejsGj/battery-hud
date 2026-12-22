@@ -20,7 +20,7 @@ Windows 10 version 2004 or later (only tested on Windows 11).
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/panel-dark.png">
-  <img src="assets/readme/panel-light.png" alt="Click the icon near the clock. Your batteries: a panel shows what is on your keyboard right now, and every device with its battery. The eye hides a device from the keyboard, and it stops warning you. Your settings: how often to switch devices, when to warn about a low battery, start with Windows, and look for updates. Changes apply right away.">
+  <img src="assets/readme/panel-light.png" alt="Click the icon near the clock. Your batteries: a panel shows what is on your keyboard right now, and every device with its battery. The eye hides a device from the keyboard, and it stops warning you. Something missing? The app lists the devices it can see, and opens GitHub so you can tell me. Your settings: how often to switch devices, when to warn about a low battery, when to turn the keyboard screen off, tell when a battery is full, start with Windows, and look for updates. Changes apply right away.">
 </picture></p>
 
 <p><picture>
@@ -61,6 +61,8 @@ The panel has the usual settings. For the others, edit `appsettings.json` beside
 | `CheckForUpdates` | true | **Look for updates** in the panel |
 | `HiddenDevices` | [] | The names of the devices with a crossed-out eye |
 | `LowBatteryPercent` | 20 | **Low battery warning** in the panel. Any number works here, and 0 means off. |
+| `NotifyWhenFull` | true | **Tell when a battery is full** in the panel |
+| `ScreenOffMinutes` | 5 | **Turn the keyboard screen off** in the panel. Any number works here, and 0 means never. |
 | `AirPods.MinRssi` | -65 | Ignore AirPods with a weaker signal than this (dBm) |
 | `AirPods.ModelId` | null | Only accept this model (decimal), to ignore other people's AirPods |
 
@@ -73,19 +75,27 @@ Changes are shown as soon as a Logitech device or the AirPods report them. All o
 they are asked, so they are read about every 30 seconds.
 
 The app talks to your devices and to SteelSeries GG on the same PC, checks about once a second which mouse is being
-used, and listens for the Bluetooth signals that AirPods send out. It never connects to the AirPods.
+used, and listens for the Bluetooth signals that AirPods send out. It never connects to the AirPods. To turn the keyboard
+screen off, it asks Windows how long ago you last used a mouse or keyboard, but not what you typed or clicked.
 
 It only uses the internet to look for updates. For that it asks GitHub for the list of versions, and sends nothing about
 you or your devices. As with every website you open, GitHub sees your IP address. If you turn off **Look for updates**,
 the app does not use the internet at all.
+
+**Something missing?** first shows you a text with your battery levels and the models of your USB and Bluetooth devices,
+without serial numbers or Bluetooth names. If you then choose **Open GitHub**, your browser opens a form with this text
+in it, so GitHub gets it at that moment. Nobody else can read it until you submit the form.
 
 </details>
 
 <details>
 <summary><b>If something is wrong</b></summary>
 
-Please [open an issue](https://github.com/UvejsGj/battery-hud/issues) with your mouse, your keyboard, the version (at the bottom of the settings), and what
-the matching tool in the `tools` folder prints when you run it from a terminal:
+If a device or the keyboard screen is missing, click **Something missing?** in the panel. For everything else, please
+[open an issue](https://github.com/UvejsGj/battery-hud/issues) with your mouse, your keyboard and the version (at the
+bottom of the settings).
+
+If you want to look closer yourself, run one of the tools in the `tools` folder from a terminal:
 
 - `battery-probe.exe` prints the battery of every device it finds, except AirPods. `battery-probe.exe 60` reads
   60 times.
@@ -97,10 +107,12 @@ Good to know:
   told apart.
 - AirPods and other Bluetooth devices only show up while Bluetooth is on. Not every device tells when it is charging.
 - `--` means that the battery is unknown.
+- The keyboard screen turns off after 5 minutes without mouse or keyboard, and while the PC is locked, because dots that
+  are always on wear out. A controller does not count as using the PC.
 - While SteelSeries GG runs, the battery is shown through GG. When GG is closed or started, it can take up to about
   ten seconds until it is back on the screen. G HUB is not needed.
-- If **Do not disturb** is on in Windows, the low battery warning only goes to the notification center. The icon turns
-  red anyway, until you charge the device. For AirPods, the emptier one in use counts.
+- If **Do not disturb** is on in Windows, notifications only go to the notification center. The icon turns red anyway
+  when a battery is low, until you charge the device. For AirPods, the emptier one in use counts.
 - Right-click the icon for a plain menu with the same settings.
 - Beta 5 and older cannot update themselves. Exit them, then install the new version as above.
 

@@ -1,7 +1,7 @@
 use crate::{charging, level};
 use battery_hud::display::{Entry, Page};
 use battery_hud::model::{Kind, Level};
-use battery_hud::picture::{HEIGHT, Picture, WIDTH, draw};
+use battery_hud::picture::{HEIGHT, Picture, STEPS, WIDTH, draw};
 
 fn device(name: &str, level: Level) -> Entry {
     Entry { kind: Kind::Mouse, name: Some(name.into()), level, parts: None }
@@ -12,7 +12,7 @@ fn pods(left: Level, right: Level, case: Level) -> Entry {
 }
 
 fn page(entries: &[Entry], number: usize, count: usize) -> Page {
-    Page { entries: entries.to_vec(), number, count, low_battery: 20 }
+    Page { entries: entries.to_vec(), number, count, low_battery: 20, step: 0 }
 }
 
 /// Rows of # and dots, as in the files.
@@ -206,4 +206,54 @@ fn letters_that_the_screen_does_not_have_are_replaced_or_left_out() {
         .filter(|letter| name(&format!("A{letter}A")) == name("AA"))
         .collect();
     assert_eq!(missing, []);
+}
+
+/// Every kind of page, with all that can be close to an edge.
+fn all_pages() -> Vec<Page> {
+    let long = |level| device("A NAME THAT IS MUCH TOO LONG FOR THE SCREEN", level);
+    let levels: Vec<Level> =
+        [1, 9, 10, 11, 18, 20, 65, 88, 100].into_iter().flat_map(|n| [level(n), charging(n)]).chain([Level::UNKNOWN]).collect();
+    let mut pages = Vec::new();
+    for (number, count) in [(0, 1), (0, 2), (1, 2), (8, 9)] {
+        for level in &levels {
+            for entry in [device("G502 X PLUS", *level), long(*level), pods(*level, *level, *level)] {
+                pages.push(page(std::slice::from_ref(&entry), number, count));
+                pages.push(page(&[entry.clone(), entry], number, count));
+            }
+        }
+    }
+    pages
+}
+
+/// The dots of an OLED get weaker when they are always on, so the picture walks around a little.
+#[test]
+fn the_picture_moves_without_losing_a_dot() {
+    let lit = |page: &Page| draw(page).iter().map(|byte| byte.count_ones()).sum::<u32>();
+    for page in all_pages() {
+        for step in 0..STEPS {
+            let moved = Page { step, ..page.clone() };
+            assert_eq!(lit(&moved), lit(&page), "step {step} of {page:?}");
+        }
+    }
+}
+
+/// Where the first dot of a picture is.
+fn corner(step: usize) -> (i32, i32) {
+    let rows = rows(&draw(&Page { step, ..page(&[device("G502 X PLUS", level(65))], 0, 1) }));
+    let left = rows.iter().filter_map(|row| row.find('#')).min().unwrap();
+    (left as i32, rows.iter().position(|row| row.contains('#')).unwrap() as i32)
+}
+
+/// Nobody should notice it.
+#[test]
+fn the_picture_moves_by_one_dot_at_a_time() {
+    let places: Vec<(i32, i32)> = (0..STEPS).map(corner).collect();
+    for (at, place) in places.iter().enumerate() {
+        let (x, y) = places[(at + 1) % STEPS];
+        assert_eq!((x - place.0).abs() + (y - place.1).abs(), 1, "after step {at}");
+        assert!(!places[..at].contains(place), "step {at} is somewhere new");
+    }
+    assert_eq!(corner(STEPS), corner(0));
+    let columns = places.iter().map(|place| place.0);
+    assert!(columns.clone().max().unwrap() - columns.min().unwrap() >= 4, "further than a line is thick");
 }

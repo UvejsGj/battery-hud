@@ -2,6 +2,7 @@ use battery_hud::settings::{Change, Settings, change};
 use std::fs;
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::PathBuf;
+use std::time::Duration;
 
 #[test]
 fn shipped_file_matches_the_defaults() {
@@ -18,12 +19,21 @@ fn missing_values_keep_their_defaults() {
     assert_eq!(settings.air_pods.min_rssi, -65);
     assert!(settings.check_for_updates);
     assert_eq!(settings.low_battery_percent, 20);
+    assert_eq!(settings.screen_off_minutes, 5);
+    assert!(settings.notify_when_full);
     assert!(settings.hidden_devices.is_empty());
 }
 
 #[test]
 fn looking_for_updates_can_be_switched_off() {
     assert!(!Settings::parse(r#"{ "CheckForUpdates": false }"#).unwrap().check_for_updates);
+}
+
+#[test]
+fn zero_minutes_keep_the_screen_on() {
+    let limit = |minutes| Settings { screen_off_minutes: minutes, ..Settings::default() }.screen_off();
+    assert_eq!(limit(15), Some(Duration::from_secs(15 * 60)));
+    assert_eq!(limit(0), None);
 }
 
 #[test]
@@ -72,6 +82,10 @@ fn choices_are_saved_and_leave_the_rest_alone() {
     change(&file.0, &Change::PageSeconds(10)).unwrap();
     expected.page_seconds = 10;
     assert_eq!(file.read(), expected);
+
+    change(&file.0, &Change::ScreenOff(15)).unwrap();
+    expected.screen_off_minutes = 15;
+    assert_eq!(file.read(), expected);
 }
 
 #[test]
@@ -85,6 +99,8 @@ fn switches_can_be_turned_off_and_on_again() {
 
     let updates = || change(&file.0, &Change::CheckForUpdates).unwrap().check_for_updates;
     assert_eq!([updates(), updates()], [false, true]);
+    let full = || change(&file.0, &Change::NotifyWhenFull).unwrap().notify_when_full;
+    assert_eq!([full(), full()], [false, true]);
 }
 
 /// The file can be missing when someone only copied the program.

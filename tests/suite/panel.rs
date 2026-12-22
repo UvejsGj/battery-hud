@@ -23,13 +23,14 @@ fn mouse() -> Entry {
 fn report(all: &[Entry], hidden: &[&str]) -> Report {
     let shown: Vec<Entry> = all.iter().filter(|entry| !hidden.contains(&entry.name())).cloned().collect();
     let count = shown.len().div_ceil(2).max(1);
-    let page = Page { entries: shown.iter().take(2).cloned().collect(), number: 0, count, low_battery: 20 };
+    let page = Page { entries: shown.iter().take(2).cloned().collect(), number: 0, count, low_battery: 20, step: 0 };
     Report { all: all.to_vec(), shown, page, reached: true, ..Report::default() }
 }
 
 fn menu(hidden: &[&str], update: Update) -> Menu {
     let hidden_devices = hidden.iter().map(|name| name.to_string()).collect();
-    Menu { settings: Settings { hidden_devices, ..Settings::default() }, devices: Vec::new(), update }
+    let settings = Settings { hidden_devices, ..Settings::default() };
+    Menu { settings, devices: Vec::new(), update, facts: None }
 }
 
 /// Every letter is half as wide as it is high.
@@ -42,8 +43,14 @@ fn devices(all: &[Entry], hidden: &[&str]) -> View {
 }
 
 fn settings(settings: Settings, autostart: bool) -> View {
-    let menu = Menu { settings, devices: Vec::new(), update: Update::None };
+    let menu = Menu { settings, devices: Vec::new(), update: Update::None, facts: None };
     view(Screen::Settings, &menu, &Report::default(), autostart, &Colors::LIGHT, &measure)
+}
+
+fn missing(facts: Option<&[&str]>) -> View {
+    let facts = facts.map(|facts| facts.iter().map(|fact| fact.to_string()).collect());
+    let menu = Menu { facts, ..menu(&[], Update::None) };
+    view(Screen::Missing, &menu, &Report::default(), false, &Colors::LIGHT, &measure)
 }
 
 /// The texts from top to bottom, those beside each other joined with `|`.
@@ -105,8 +112,10 @@ fn states() -> Vec<(&'static str, View)> {
         ("no keyboard", view(Screen::Devices, &menu(&[], Update::None), &unreached, false, &Colors::DARK, &measure)),
         ("update", with(Update::Available("0.1.0-beta.10".into()))),
         ("installing", with(Update::Installing)),
+        ("looking", missing(None)),
+        ("missing", missing(Some(&["A fact", "046d:c547 A fact with a name that is much longer than the panel is wide"]))),
         ("settings", settings(Settings::default(), true)),
-        ("own numbers", settings(Settings { page_seconds: 7, low_battery_percent: 33, ..Settings::default() }, false)),
+        ("own numbers", settings(Settings { page_seconds: 7, low_battery_percent: 33, screen_off_minutes: 120, ..Settings::default() }, false)),
     ]
 }
 
@@ -126,6 +135,7 @@ fn shows_every_device_with_its_battery() {
         "HEADSET|Low|9%",
         "AirPods",
         "Left|70%|Right|80%|Case|100%",
+        "Something missing?",
     ]);
 }
 
@@ -171,7 +181,8 @@ fn a_hidden_device_stays_in_its_place_and_can_be_shown_again() {
         "On your keyboard now",
         "G502 X PLUS|Not on the keyboard",
         "HEADSET|Low|9%",
-        "AirPods|Not on the keyboard"
+        "AirPods|Not on the keyboard",
+        "Something missing?",
     ]);
     assert_eq!(bars(&shown, &Colors::LIGHT).len(), 1);
     assert_eq!(clicks(&shown), [
@@ -180,6 +191,7 @@ fn a_hidden_device_stays_in_its_place_and_can_be_shown_again() {
         change(Change::ShowDevice("G502 X PLUS".into())),
         change(Change::ShowDevice("HEADSET".into())),
         change(Change::ShowDevice("AirPods".into())),
+        Click::Open(Screen::Missing),
     ]);
 }
 
@@ -235,7 +247,12 @@ fn shows_the_same_picture_as_the_keyboard() {
 
 #[test]
 fn says_what_to_do_when_something_is_missing() {
-    let nothing = ["Battery HUD", "No devices found yet", "Switch your mouse on, or check that its receiver is plugged in."];
+    let nothing = [
+        "Battery HUD",
+        "No devices found yet",
+        "Switch your mouse on, or check that its receiver is plugged in.",
+        "Something missing?",
+    ];
     assert_eq!(texts(&devices(&[], &[])), nothing);
     let never_found = Entry { name: None, ..mouse() };
     assert_eq!(texts(&devices(&[never_found], &[])), nothing);
@@ -247,8 +264,38 @@ fn says_what_to_do_when_something_is_missing() {
         "No keyboard with a screen found",
         "You still see your batteries here. Plug the keyboard in to see them there too.",
         "G502 X PLUS|82%",
+        "Something missing?",
     ]);
     assert!(!shown.shapes.iter().any(|shape| matches!(shape, Shape::Picture { .. })));
+}
+
+#[test]
+fn shows_what_goes_to_github() {
+    let help = "Your browser opens with the text below. Add what is missing, then send it there. You need a GitHub account.";
+    let shown = missing(Some(&["Batteries: none", "046d:c547 USB Receiver"]));
+    assert_eq!(texts(&shown), [
+        "Something missing?",
+        "Report it on GitHub",
+        help,
+        "Batteries: none",
+        "046d:c547 USB Receiver",
+        "Open GitHub",
+    ]);
+    assert_eq!(clicks(&shown), [Click::Open(Screen::Devices), Click::Do(Action::OpenIssue)]);
+
+    let looking = missing(None);
+    assert_eq!(texts(&looking)[3..], ["Looking for your devices..."]);
+    assert_eq!(clicks(&looking), [Click::Open(Screen::Devices)]);
+}
+
+/// Everything that is sent has to be there to read.
+#[test]
+fn long_facts_go_on_in_the_next_line() {
+    let fact = "046d:c547 USB Receiver (2 ff00 7/7/0, 2 ff00 20/20/0, 1 ff43 64/64/0, 1 ff43 20/20/0)";
+    let shown = texts(&missing(Some(&[fact])));
+    let lines = &shown[3..shown.len() - 1];
+    assert!(lines.len() > 1, "{lines:?}");
+    assert_eq!(lines.join(" "), fact);
 }
 
 #[test]
@@ -285,6 +332,10 @@ fn settings_have_all_choices() {
         "Low battery warning",
         "Notifies you once, and turns the icon red",
         "Off|10%|20%",
+        "Turn the keyboard screen off",
+        "When you are away, and while the PC is locked",
+        "Never|5 min|15 min",
+        "Tell when a battery is full",
         "Start with Windows",
         "Look for updates",
         "Asks GitHub once a day",
@@ -298,6 +349,10 @@ fn settings_have_all_choices() {
         change(Change::LowBattery(0)),
         change(Change::LowBattery(10)),
         change(Change::LowBattery(20)),
+        change(Change::ScreenOff(0)),
+        change(Change::ScreenOff(5)),
+        change(Change::ScreenOff(15)),
+        change(Change::NotifyWhenFull),
         Click::Do(Action::Autostart),
         change(Change::CheckForUpdates),
         Click::Do(Action::Exit),
@@ -307,23 +362,24 @@ fn settings_have_all_choices() {
 /// Chosen ones stand on the green of the panel.
 #[test]
 fn settings_show_what_is_chosen() {
-    let chosen = |seconds, percent| {
-        let shown = settings(Settings { page_seconds: seconds, low_battery_percent: percent, ..Settings::default() }, false);
+    let chosen = |page_seconds, low_battery_percent, screen_off_minutes| {
+        let numbers = Settings { page_seconds, low_battery_percent, screen_off_minutes, ..Settings::default() };
+        let shown = settings(numbers, false);
         let green = |shape: &Shape| match shape {
             Shape::Text { text, color, .. } if *color == Colors::LIGHT.on_accent => Some(text.clone()),
             _ => None,
         };
         shown.shapes.iter().filter_map(green).collect::<Vec<_>>()
     };
-    assert_eq!(chosen(3, 0), ["3 s", "Off"]);
-    assert_eq!(chosen(10, 20), ["10 s", "20%"]);
-    assert_eq!(chosen(7, 33), ["7 s", "33%"], "from the settings file");
+    assert_eq!(chosen(3, 0, 0), ["3 s", "Off", "Never"]);
+    assert_eq!(chosen(10, 20, 15), ["10 s", "20%", "15 min"]);
+    assert_eq!(chosen(7, 33, 1), ["7 s", "33%", "1 min"], "from the settings file");
 }
 
 #[test]
 fn switches_show_whether_they_are_on() {
-    let on = |autostart, check_for_updates| -> Vec<bool> {
-        let shown = settings(Settings { check_for_updates, ..Settings::default() }, autostart);
+    let on = |notify_when_full, autostart, check_for_updates| -> Vec<bool> {
+        let shown = settings(Settings { notify_when_full, check_for_updates, ..Settings::default() }, autostart);
         let fills: Vec<(Area, u32)> = shown
             .shapes
             .iter()
@@ -342,8 +398,9 @@ fn switches_show_whether_they_are_on() {
         };
         switches.map(is_on).collect()
     };
-    assert_eq!(on(true, false), [true, false]);
-    assert_eq!(on(false, true), [false, true]);
+    assert_eq!(on(true, false, false), [true, false, false]);
+    assert_eq!(on(false, true, false), [false, true, false]);
+    assert_eq!(on(false, false, true), [false, false, true]);
 }
 
 #[test]

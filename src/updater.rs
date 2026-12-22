@@ -1,9 +1,13 @@
 use crate::display::{self, Entry, Page};
+use crate::full_battery::FullBattery;
 use crate::low_battery::LowBattery;
 use crate::model::{DeviceId, DeviceStatus, Kind, Other, PodsStatus};
 use crate::settings::Settings;
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
+
+/// How long the picture stays in one place.
+const STEP_TIME: Duration = Duration::from_secs(60);
 
 pub trait Mouse {
     fn read(&mut self) -> DeviceStatus;
@@ -30,6 +34,8 @@ pub enum Event {
     Pods(PodsStatus),
     /// The user changed the settings.
     Options(Options),
+    /// Nobody is at the PC, or someone came back. `done` is dropped as soon as the screen is off or on.
+    Away { away: bool, done: Sender<()> },
     Quit,
 }
 
@@ -50,6 +56,8 @@ pub struct Report {
     pub low: bool,
     /// The names and levels of those that just became low.
     pub warnings: Vec<(String, u8)>,
+    /// The names of those that just finished charging.
+    pub full: Vec<String>,
 }
 
 pub struct Options {
@@ -63,6 +71,7 @@ pub struct Options {
     pub hidden: Vec<String>,
     /// From here on a battery is low. 0 means never.
     pub low_battery: u8,
+    pub notify_when_full: bool,
 }
 
 impl From<&Settings> for Options {
@@ -75,6 +84,7 @@ impl From<&Settings> for Options {
             page_time: at_least_one(settings.page_seconds),
             hidden: settings.hidden_devices.clone(),
             low_battery: settings.low_battery_percent,
+            notify_when_full: settings.notify_when_full,
         }
     }
 }
@@ -90,9 +100,13 @@ pub struct Updater<M, D> {
     pods: Option<PodsStatus>,
     seen: Vec<String>,
     low_battery: LowBattery,
+    full_battery: FullBattery,
     page: usize,
     page_since: Instant,
     shown: Option<Page>,
+    /// Whether nobody is there.
+    away: bool,
+    started: Instant,
     reached: bool,
     due: Instant,
 }
@@ -109,9 +123,12 @@ impl<M: Mouse, D: Display> Updater<M, D> {
             pods: None,
             seen: Vec::new(),
             low_battery: LowBattery::default(),
+            full_battery: FullBattery::default(),
             page: 0,
             page_since: Instant::now(),
             shown: None,
+            away: false,
+            started: Instant::now(),
             reached: false,
             due: Instant::now(),
         }
@@ -159,6 +176,8 @@ impl<M: Mouse, D: Display> Updater<M, D> {
     pub fn handle(&mut self, events: impl IntoIterator<Item = Event>, now: Instant) -> bool {
         let mut mouse_changed = false;
         let mut options_changed = false;
+        let mut came_back = false;
+        let mut waiting = Vec::new(); // until this function is done
         for event in events {
             match event {
                 Event::Mouse => mouse_changed = true,
@@ -168,6 +187,11 @@ impl<M: Mouse, D: Display> Updater<M, D> {
                 Event::Options(options) => {
                     self.options = options;
                     options_changed = true;
+                }
+                Event::Away { away, done } => {
+                    came_back |= self.away && !away;
+                    self.away = away;
+                    waiting.push(done);
                 }
                 Event::Quit => {} // run() stops before it gets here
             }
@@ -182,14 +206,14 @@ impl<M: Mouse, D: Display> Updater<M, D> {
         } else if !options_changed && self.shown.as_ref() == Some(&self.page(now)) {
             return false; // movements and AirPods signals keep coming, mostly without any news
         }
-        if options_changed {
+        if options_changed || came_back {
             self.turn_to(0, now);
         }
         self.push(now);
         true
     }
 
-    /// Every warning is only reported once.
+    /// Every warning and every full battery is only reported once.
     pub fn report(&mut self, now: Instant) -> Report {
         self.seen.retain(|name| name != Kind::Mouse.label()); // it may have said its name by now
         let all = self.all_entries(now);
@@ -200,8 +224,12 @@ impl<M: Mouse, D: Display> Updater<M, D> {
         }
         let shown = self.entries(now);
         let (low, warnings) = self.low_battery.check(&shown, self.options.low_battery);
+        let mut full = self.full_battery.check(&shown);
+        if !self.options.notify_when_full {
+            full.clear();
+        }
         let page = self.shown.clone().unwrap_or_default();
-        Report { all, shown, page, reached: self.reached, names: self.seen.clone(), low, warnings }
+        Report { all, shown, page, reached: self.reached, names: self.seen.clone(), low, warnings, full }
     }
 
     fn read_mouse(&mut self, now: Instant) {
@@ -225,11 +253,15 @@ impl<M: Mouse, D: Display> Updater<M, D> {
     }
 
     fn page(&self, now: Instant) -> Page {
+        if self.away {
+            return Page::default();
+        }
         let entries = self.entries(now);
         let count = display::page_count(&entries);
         let number = self.page % count;
         let entries = display::page(&entries, number).to_vec();
-        Page { entries, number, count, low_battery: self.options.low_battery }
+        let step = (now.saturating_duration_since(self.started).as_secs() / STEP_TIME.as_secs()) as usize;
+        Page { entries, number, count, low_battery: self.options.low_battery, step }
     }
 
     fn push(&mut self, now: Instant) {

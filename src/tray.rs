@@ -1,16 +1,19 @@
 //! The icon near the clock, with its tooltip and menu. A click on it opens the panel.
 
+use crate::away::{self, Away};
 use crate::display;
 use crate::flyout::{self, Content};
 use crate::menu::{Action, Item, Menu, Update};
 use crate::model::DeviceId;
-use crate::motion;
 use crate::panel::{self, Colors, Measure, Screen, View};
 use crate::settings::{Change, Settings};
 use crate::startup::Autostart;
 use crate::updater::Report;
+use crate::{hid, issue, motion};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::*;
@@ -24,6 +27,8 @@ pub const ICON: PCWSTR = PCWSTR(1 as _);
 pub const ICON_LOW: PCWSTR = PCWSTR(2 as _);
 const ICON_CLICKED: u32 = WM_APP;
 const CHANGED: u32 = WM_APP + 1;
+/// Windows does not wait much longer before the PC sleeps.
+const BEFORE_SLEEP: Duration = Duration::from_secs(1);
 
 /// What the tray calls.
 pub struct Handlers {
@@ -31,6 +36,8 @@ pub struct Handlers {
     pub refresh: Box<dyn Fn() + Send + Sync>,
     /// Gets the mouse in use, about once a second.
     pub mouse_used: Box<dyn Fn(DeviceId) + Send + Sync>,
+    /// Nobody is there (true), or someone came back. What it returns ends when the keyboard screen is off or on.
+    pub away: Box<dyn Fn(bool) -> Receiver<()> + Send + Sync>,
     /// The user wants the version that `set_update` offers.
     pub update: Box<dyn Fn() + Send + Sync>,
     /// The user chose something that has to be saved. Returns the settings with it.
@@ -48,6 +55,11 @@ struct State {
     report: Mutex<Report>,
     /// Whether the panel was open when a click on the icon began, which closes it.
     was_open: AtomicBool,
+    /// Whether the facts for GitHub were asked for since the panel shows their page.
+    collecting: AtomicBool,
+    away: Mutex<Away>,
+    /// What `handlers.away` was told last.
+    is_away: AtomicBool,
     icon: isize,
     icon_low: isize,
     taskbar_created: u32,
@@ -78,9 +90,12 @@ impl Tray {
             let state = State {
                 handlers,
                 autostart,
-                menu: Mutex::new(Menu { settings, devices: Vec::new(), update: Update::None }),
+                menu: Mutex::new(Menu { settings, devices: Vec::new(), update: Update::None, facts: None }),
                 report: Mutex::default(),
                 was_open: AtomicBool::new(false),
+                collecting: AtomicBool::new(false),
+                away: Mutex::default(),
+                is_away: AtomicBool::new(false),
                 icon: load(ICON)?.0 as isize,
                 icon_low: load(ICON_LOW)?.0 as isize,
                 taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
@@ -100,6 +115,8 @@ impl Tray {
             )?;
             show_icon(window, NIM_ADD);
             motion::resume(window);
+            away::watch(window);
+            look_who_is_there(window);
             Ok(Self(window))
         }
     }
@@ -191,6 +208,19 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM
                 return DefWindowProcW(window, message, w, l); // frees the input data
             }
             WM_TIMER if w.0 == motion::TIMER => motion::resume(window),
+            WM_TIMER if w.0 == away::TIMER => _ = look_who_is_there(window),
+            WM_WTSSESSION_CHANGE | WM_POWERBROADCAST => {
+                let asleep = {
+                    let mut away = state.away.lock().unwrap();
+                    away.hear(message, w.0);
+                    away.asleep
+                };
+                // The keyboard may keep its power, and then also the last picture it got.
+                if look_who_is_there(window) && asleep {
+                    let _ = (state.handlers.away)(true).recv_timeout(BEFORE_SLEEP);
+                }
+                return LRESULT(1);
+            }
             WM_DESTROY => {
                 show_icon(window, NIM_DELETE);
                 PostQuitMessage(0);
@@ -203,11 +233,41 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM
     LRESULT(0)
 }
 
-/// What the panel shows.
-fn view(screen: Screen, colors: &Colors, measure: Measure) -> View {
+/// Tells when the user left or came back. Returns whether nobody is there.
+fn look_who_is_there(window: HWND) -> bool {
     let state = STATE.get().expect("set before the window is created");
+    let limit = state.menu.lock().unwrap().settings.screen_off();
+    let (away, idle) = (*state.away.lock().unwrap(), away::idle());
+    away::look_again(window, away.next_look(idle, limit));
+    let is_away = away.is(idle, limit);
+    if state.is_away.swap(is_away, Ordering::Relaxed) != is_away {
+        (state.handlers.away)(is_away);
+    }
+    is_away
+}
+
+/// What the panel shows.
+fn view(window: HWND, screen: Screen, colors: &Colors, measure: Measure) -> View {
+    let state = STATE.get().expect("set before the window is created");
+    let missing = screen == Screen::Missing;
+    if state.collecting.swap(missing, Ordering::Relaxed) != missing {
+        state.menu.lock().unwrap().facts = None;
+        if missing {
+            collect_facts(Tray(window), state);
+        }
+    }
     let (menu, report) = (state.menu.lock().unwrap(), state.report.lock().unwrap());
     panel::view(screen, &menu, &report, state.autostart.is_on(), colors, measure)
+}
+
+/// On another thread, because a device may take a moment to answer.
+fn collect_facts(tray: Tray, state: &'static State) {
+    std::thread::spawn(move || {
+        let products = hid::products();
+        let facts = issue::facts(&state.report.lock().unwrap(), &issue::windows_build(), &products);
+        state.menu.lock().unwrap().facts = Some(facts);
+        tray.changed();
+    });
 }
 
 /// Does what the user chose in the panel or in the menu.
@@ -217,12 +277,21 @@ fn act(window: HWND, action: Action) {
         Action::Refresh => (state.handlers.refresh)(),
         Action::Update => (state.handlers.update)(),
         Action::Change(change) => match (state.handlers.change)(&change) {
-            Ok(settings) => state.menu.lock().unwrap().settings = settings,
+            Ok(settings) => {
+                state.menu.lock().unwrap().settings = settings;
+                look_who_is_there(window);
+            }
             Err(error) => show_error(&format!("This was not changed.\n\n{error}")),
         },
         Action::Autostart => {
             if let Err(error) = state.autostart.set(!state.autostart.is_on()) {
                 show_error(&format!("Windows did not save this setting.\n\n{error}"));
+            }
+        }
+        Action::OpenIssue => {
+            let facts = state.menu.lock().unwrap().facts.clone().unwrap_or_default();
+            if !issue::open(&issue::address(&facts)) {
+                show_error(&format!("The browser does not open. You can go there yourself:\n\n{}", issue::ISSUES));
             }
         }
         // The panel belongs to this window and goes with it.

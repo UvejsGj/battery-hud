@@ -84,7 +84,7 @@ fn encode(text: &str) -> String {
     encoded
 }
 
-/// Opens an address in the browser. Returns false when that did not work.
+/// Opens an address in the browser, or a file in the program for it. Returns false when that did not work.
 pub fn open(address: &str) -> bool {
     let nothing = PCWSTR::null();
     let result = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(address), nothing, nothing, SW_SHOWNORMAL) };

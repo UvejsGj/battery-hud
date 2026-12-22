@@ -9,11 +9,11 @@ use crate::panel::{self, Colors, Measure, Screen, View};
 use crate::settings::{Change, Settings};
 use crate::startup::Autostart;
 use crate::updater::Report;
-use crate::{hid, issue, motion};
+use crate::{hid, issue, log, motion};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::*;
@@ -25,8 +25,14 @@ const NAME: PCWSTR = w!("Battery HUD");
 /// build.rs puts the icons into the program under these numbers.
 pub const ICON: PCWSTR = PCWSTR(1 as _);
 pub const ICON_LOW: PCWSTR = PCWSTR(2 as _);
+/// Tells the icons of a program apart. This one has a single icon.
+const ICON_NUMBER: u32 = 1;
 const ICON_CLICKED: u32 = WM_APP;
 const CHANGED: u32 = WM_APP + 1;
+/// Opens the panel. The answer is 1, so that whoever asks knows that it worked.
+const OPEN: u32 = WM_APP + 2;
+/// How long the running copy may take to answer, or to get its window.
+const PATIENCE: Duration = Duration::from_secs(3);
 /// Windows does not wait much longer before the PC sleeps.
 const BEFORE_SLEEP: Duration = Duration::from_secs(1);
 
@@ -60,6 +66,8 @@ struct State {
     away: Mutex<Away>,
     /// What `handlers.away` was told last.
     is_away: AtomicBool,
+    /// Whether the user chose Exit.
+    exit_chosen: AtomicBool,
     icon: isize,
     icon_low: isize,
     taskbar_created: u32,
@@ -96,6 +104,7 @@ impl Tray {
                 collecting: AtomicBool::new(false),
                 away: Mutex::default(),
                 is_away: AtomicBool::new(false),
+                exit_chosen: AtomicBool::new(false),
                 icon: load(ICON)?.0 as isize,
                 icon_low: load(ICON_LOW)?.0 as isize,
                 taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
@@ -152,23 +161,50 @@ impl Tray {
         let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &icon) };
     }
 
-    /// Does the same as Exit in the menu.
+    /// Opens the panel.
+    pub fn open(&self) {
+        let _ = unsafe { PostMessageW(Some(self.0), OPEN, WPARAM(0), LPARAM(0)) };
+    }
+
+    /// Ends `run`.
     pub fn close(&self) {
         let _ = unsafe { PostMessageW(Some(self.0), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
 
-    /// Handles clicks until the user chooses Exit.
-    pub fn run(self) {
+    /// Handles clicks until the user chooses Exit. Returns false when something else ended it.
+    pub fn run(self) -> bool {
         let mut message = MSG::default();
         unsafe {
             while GetMessageW(&mut message, None, 0, 0).0 > 0 {
                 DispatchMessageW(&message);
             }
         }
+        STATE.get().is_some_and(|state| state.exit_chosen.load(Ordering::Relaxed))
     }
 }
 
+/// Opens the panel of the copy that is already running. Returns false when it does not answer. Beta 9 and older do not.
+pub fn open_running() -> bool {
+    let give_up = Instant::now() + PATIENCE;
+    let window = loop {
+        match unsafe { FindWindowW(NAME, NAME) } {
+            Ok(window) => break window,
+            Err(_) if Instant::now() > give_up => return false,
+            Err(_) => std::thread::sleep(Duration::from_millis(50)), // it has just been started too
+        }
+    };
+    let (mut process, mut answer) = (0, 0);
+    unsafe {
+        GetWindowThreadProcessId(window, Some(&mut process));
+        let _ = AllowSetForegroundWindow(process); // or the panel opens behind the other windows
+        let (flags, time) = (SMTO_ABORTIFHUNG, PATIENCE.as_millis() as u32);
+        SendMessageTimeoutW(window, OPEN, WPARAM(0), LPARAM(0), flags, time, Some(&mut answer));
+    }
+    answer == 1
+}
+
 pub fn show_error(text: &str) {
+    log::write(text);
     unsafe { MessageBoxW(None, &HSTRING::from(text), NAME, MB_ICONERROR) };
 }
 
@@ -181,11 +217,12 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM
                 // The first of the two clicks opened the panel.
                 WM_LBUTTONDBLCLK => state.was_open.store(false, Ordering::Relaxed),
                 WM_LBUTTONUP if state.was_open.load(Ordering::Relaxed) => flyout::close(),
-                WM_LBUTTONUP | NIN_BALLOONUSERCLICK => {
-                    if let Err(error) = flyout::open(window, Content { view, act }) {
-                        show_error(&format!("The panel does not open. Right-click the icon instead.\n\n{error}"));
-                    }
+                WM_LBUTTONUP => {
+                    let mut mouse = POINT::default();
+                    let _ = GetCursorPos(&mut mouse);
+                    open_panel(window, mouse);
                 }
+                NIN_BALLOONUSERCLICK => open_panel(window, place_of_icon(window)),
                 WM_RBUTTONUP => {
                     if let Some(action) = choose_from_menu(window, state) {
                         act(window, action);
@@ -196,6 +233,10 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM
             CHANGED => {
                 show_icon(window, NIM_MODIFY);
                 flyout::refresh();
+            }
+            OPEN => {
+                open_panel(window, place_of_icon(window));
+                return LRESULT(1);
             }
             WM_DEVICECHANGE => {
                 (state.handlers.refresh)();
@@ -221,6 +262,8 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM
                 }
                 return LRESULT(1);
             }
+            // Windows ends the program right after this.
+            WM_ENDSESSION if w.0 != 0 => log::closed("because Windows is shutting down or you signed out"),
             WM_DESTROY => {
                 show_icon(window, NIM_DELETE);
                 PostQuitMessage(0);
@@ -231,6 +274,30 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM
         }
     }
     LRESULT(0)
+}
+
+fn open_panel(window: HWND, icon: POINT) {
+    if let Err(error) = flyout::open(window, Content { view, act }, icon) {
+        show_error(&format!("The panel does not open. Right-click the icon instead.\n\n{error}"));
+    }
+}
+
+/// The arrow beside the clock when the icon is behind it.
+fn place_of_icon(window: HWND) -> POINT {
+    let icon = NOTIFYICONIDENTIFIER {
+        cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
+        hWnd: window,
+        uID: ICON_NUMBER,
+        ..Default::default()
+    };
+    unsafe {
+        let place = Shell_NotifyIconGetRect(&icon).unwrap_or_else(|_| {
+            // The corner where the clock usually is.
+            let (right, bottom) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            RECT { left: right - 2, top: bottom - 2, right, bottom }
+        });
+        POINT { x: (place.left + place.right) / 2, y: (place.top + place.bottom) / 2 }
+    }
 }
 
 /// Tells when the user left or came back. Returns whether nobody is there.
@@ -294,8 +361,17 @@ fn act(window: HWND, action: Action) {
                 show_error(&format!("The browser does not open. You can go there yourself:\n\n{}", issue::ISSUES));
             }
         }
-        // The panel belongs to this window and goes with it.
-        Action::Exit => _ = unsafe { DestroyWindow(window) },
+        Action::OpenLog => {
+            let file = log::file().map(|file| file.display().to_string()).unwrap_or_default();
+            if !issue::open(&file) {
+                show_error(&format!("The problem log does not open. You find it here:\n\n{file}"));
+            }
+        }
+        Action::Exit => {
+            state.exit_chosen.store(true, Ordering::Relaxed);
+            // The panel belongs to this window and goes with it.
+            let _ = unsafe { DestroyWindow(window) };
+        }
     }
     flyout::refresh();
 }
@@ -316,7 +392,7 @@ fn tooltip(report: &Report) -> String {
 }
 
 fn icon_data(window: HWND) -> NOTIFYICONDATAW {
-    NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: window, uID: 1, ..Default::default() }
+    NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: window, uID: ICON_NUMBER, ..Default::default() }
 }
 
 fn copy(text: &str, to: &mut [u16]) {

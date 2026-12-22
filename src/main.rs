@@ -8,11 +8,15 @@ use battery_hud::settings::{self, Change, Settings};
 use battery_hud::startup::Autostart;
 use battery_hud::tray::{self, Handlers, Tray};
 use battery_hud::updater::{Event, Options, Updater};
-use battery_hud::{airpods, devices, display, others, startup, web};
+use battery_hud::{airpods, devices, display, issue, log, others, startup, web};
+use std::cell::Cell;
 use std::error::Error;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
+
+/// The installer starts the app with this, so that people see where it is.
+const OPEN: &str = "--open";
 
 /// How often the app looks whether GG is running again.
 const GG_RETRY: Duration = Duration::from_secs(10);
@@ -32,17 +36,25 @@ fn main() {
                 update_failed(&error);
             }
         }
-        Err(error) => tray::show_error(&format!("Battery HUD cannot start.\n\n{error}")),
+        Err(error) => {
+            tray::show_error(&format!("Battery HUD cannot start.\n\n{error}"));
+            log::closed("because of this error");
+        }
     }
 }
 
 /// Returns an update if that is why the app ends.
 fn run() -> Result<Option<Installed>, Box<dyn Error>> {
     let Some(_only_copy) = startup::only_copy("BatteryHud") else {
+        if tray::open_running() {
+            return Ok(None);
+        }
         return Err("It is already running. Look for its icon near the clock.".into());
     };
 
     let program = std::env::current_exe()?;
+    log::open(program.with_file_name(log::FILE), &issue::windows_build());
+    startup::tell_version(startup::INSTALLED, &program, env!("CARGO_PKG_VERSION"));
     let settings_file = program.with_file_name("appsettings.json");
     let settings = Settings::load(&settings_file)?;
     let options = Options::from(&settings);
@@ -99,6 +111,9 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
         change: Box::new(change),
     };
     let tray = Tray::new(handlers, settings.clone(), Autostart::for_this_program()?)?;
+    if std::env::args().any(|argument| argument == OPEN) {
+        tray.open();
+    }
 
     let (installed, update) = channel();
     std::thread::spawn(move || {
@@ -118,7 +133,11 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
     let screen = Screen::new(gg, Keyboard::default(), GG_RETRY);
     let (done, finished) = channel();
     std::thread::spawn(move || {
+        let reached = Cell::new(None);
         Updater::new(mouse, screen, options).run(inbox, |report| {
+            if reached.replace(Some(report.reached)) != Some(report.reached) {
+                log::write(if report.reached { "Keyboard screen: found" } else { "Keyboard screen: not found" });
+            }
             let (warning, full) = (display::warning(&report.warnings), report.full.join("\n"));
             tray.show(report);
             for (title, text) in [("Low battery", warning), ("Fully charged", full)] {
@@ -130,10 +149,16 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
         _ = done.send(());
     });
 
-    tray.run();
+    let exit_chosen = tray.run();
     _ = events.send(Event::Quit);
     _ = finished.recv_timeout(Duration::from_secs(3)); // the time it needs to clear the screen
-    Ok(update.try_recv().ok())
+    let update = update.try_recv().ok();
+    log::closed(match update {
+        Some(_) => "to start the new version",
+        None if exit_chosen => "with Exit",
+        None => "because another program asked for it",
+    });
+    Ok(update)
 }
 
 /// Shows updates in the panel and installs them when the user chooses that.

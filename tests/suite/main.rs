@@ -8,6 +8,7 @@ mod gamesense;
 mod hidpp;
 mod issue;
 mod keyboard;
+mod log;
 mod logitech;
 mod low_battery;
 mod menu;

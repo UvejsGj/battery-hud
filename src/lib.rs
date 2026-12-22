@@ -13,6 +13,7 @@ pub mod hid;
 pub mod hidpp;
 pub mod issue;
 pub mod keyboard;
+pub mod log;
 pub mod logitech;
 pub mod low_battery;
 pub mod menu;

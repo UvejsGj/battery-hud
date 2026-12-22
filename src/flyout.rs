@@ -64,15 +64,13 @@ fn with<T>(f: impl FnOnce(&mut Panel) -> T) -> Option<T> {
     PANEL.with_borrow_mut(|panel| panel.as_mut().map(f))
 }
 
-/// Opens the panel in the corner of the screen where the mouse is, which is where the tray icon is.
-pub fn open(owner: HWND, content: Content) -> Result<()> {
+/// Opens the panel in the corner of the screen that is nearest to `icon`.
+pub fn open(owner: HWND, content: Content, icon: POINT) -> Result<()> {
     if let Some(window) = with(|panel| panel.window) {
         let _ = unsafe { SetForegroundWindow(window) };
         return Ok(());
     }
     unsafe {
-        let mut icon = POINT::default();
-        let _ = GetCursorPos(&mut icon);
         let monitor = MonitorFromPoint(icon, MONITOR_DEFAULTTONEAREST);
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         GetMonitorInfoW(monitor, &mut info).ok()?;

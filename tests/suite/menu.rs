@@ -64,6 +64,7 @@ fn everything_is_in_the_menu() {
         "  After 15 minutes away",
         "*Look for updates",
         "*Start with Windows",
+        "Open the problem log",
         "Exit",
     ]);
 }
@@ -73,6 +74,7 @@ fn every_choice_does_what_it_says() {
     let items = menu(&["G502 X PLUS"], |_| {}).items(false);
     let of = |text: &str| action(&items, text).unwrap_or_else(|| panic!("{text} is missing"));
     assert_eq!(of("Refresh"), Action::Refresh);
+    assert_eq!(of("Open the problem log"), Action::OpenLog);
     assert_eq!(of("G502 X PLUS"), Action::Change(Change::ShowDevice("G502 X PLUS".into())));
     assert_eq!(of("3 seconds"), Action::Change(Change::PageSeconds(3)));
     assert_eq!(of("Off"), Action::Change(Change::LowBattery(0)));

@@ -40,6 +40,8 @@ pub enum Action {
     Autostart,
     /// Tell GitHub what is missing.
     OpenIssue,
+    /// Show the file that `log` writes.
+    OpenLog,
     Exit,
 }
 
@@ -74,6 +76,7 @@ impl Menu {
             },
             choice("Look for updates", settings.check_for_updates, Action::Change(Change::CheckForUpdates)),
             choice("Start with Windows", autostart, Action::Autostart),
+            choice("Open the problem log", false, Action::OpenLog),
             choice("Exit", false, Action::Exit),
         ]);
         items

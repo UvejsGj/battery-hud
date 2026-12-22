@@ -29,31 +29,51 @@ impl Autostart {
 
     /// False when the entry starts a copy of the program in another folder.
     pub fn is_on(&self) -> bool {
-        let mut buffer = vec![0u16; self.command.len() + 1];
-        let mut bytes = self.bytes();
-        let result = unsafe {
-            let buffer = Some(buffer.as_mut_ptr() as *mut c_void);
-            RegGetValueW(HKEY_CURRENT_USER, &self.key, VALUE, RRF_RT_REG_SZ, None, buffer, Some(&mut bytes))
-        };
-        // A longer entry does not fit in the buffer and gives an error, so it counts as another one.
-        result == ERROR_SUCCESS && buffer[..self.command.len()] == self.command[..] && bytes == self.bytes()
+        read(&self.key, VALUE).is_some_and(|command| command == self.command)
     }
 
     pub fn set(&self, on: bool) -> Result<()> {
-        let result = unsafe {
-            if on {
-                let text = Some(self.command.as_ptr() as *const c_void);
-                RegSetKeyValueW(HKEY_CURRENT_USER, &self.key, VALUE, REG_SZ.0, text, self.bytes())
-            } else {
-                RegDeleteKeyValueW(HKEY_CURRENT_USER, &self.key, VALUE)
-            }
-        };
-        if !on && result == ERROR_FILE_NOT_FOUND { Ok(()) } else { result.ok() }
+        if on {
+            return write(&self.key, VALUE, &self.command);
+        }
+        match unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &self.key, VALUE) } {
+            ERROR_FILE_NOT_FOUND => Ok(()),
+            result => result.ok(),
+        }
     }
+}
 
-    /// The size of the command including the zero that ends it.
-    fn bytes(&self) -> u32 {
-        ((self.command.len() + 1) * size_of::<u16>()) as u32
+/// A text of the current user in the registry, or None when there is none.
+fn read(key: &HSTRING, name: PCWSTR) -> Option<HSTRING> {
+    let mut text = [0u16; 1024];
+    let mut bytes = size_of_val(&text) as u32;
+    let result = unsafe {
+        let text = Some(text.as_mut_ptr() as *mut c_void);
+        RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, None, text, Some(&mut bytes))
+    };
+    // Windows makes sure that a zero ends it.
+    let length = (bytes as usize / size_of::<u16>()).saturating_sub(1);
+    (result == ERROR_SUCCESS).then(|| HSTRING::from_wide(&text[..length]))
+}
+
+fn write(key: &HSTRING, name: PCWSTR, text: &HSTRING) -> Result<()> {
+    let bytes = (text.len() + 1) * size_of::<u16>(); // with the zero that ends it
+    let text = Some(text.as_ptr() as *const c_void);
+    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ.0, text, bytes as u32) }.ok()
+}
+
+/// Where Windows keeps what the installer wrote about this app.
+pub const INSTALLED: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\BatteryHud_is1";
+
+/// Puts the version into Windows' list of installed apps, because the app may have updated itself. Does nothing when the
+/// installer did not put this copy of the program on the PC.
+pub fn tell_version(key: &str, program: &Path, version: &str) {
+    let key = key.into();
+    let folder = |text: &str| text.trim_end_matches('\\').to_lowercase();
+    let installed = read(&key, w!("InstallLocation")).map(|place| folder(&place.to_string_lossy()));
+    let this = program.parent().map(|place| folder(&place.to_string_lossy()));
+    if installed.is_some() && installed == this {
+        let _ = write(&key, w!("DisplayVersion"), &version.into()); // only the list would be wrong
     }
 }
 

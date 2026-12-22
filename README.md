@@ -12,11 +12,15 @@ This is a beta, and so far it has only been tested on one PC. If you try it with
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/install-dark.png">
-  <img src="assets/readme/install-light.png" alt="Three steps. 1: Get the zip and extract it to a folder where it can stay. 2: Open battery-hud.exe. Windows may not know it yet. Choose More info, then Run anyway. 3: Click the icon near the clock, or behind the ^ arrow.">
+  <img src="assets/readme/install-light.png" alt="Three steps. 1: Get the installer, the file that ends with setup.exe. 2: Open it. Windows may not know it yet. Choose More info, then Run anyway. 3: Click the icon near the clock, or behind the ^ arrow.">
 </picture></p>
 
-Download the zip from the [Releases page](https://github.com/UvejsGj/battery-hud/releases). You need Windows 11, or
+Download the installer from the [Releases page](https://github.com/UvejsGj/battery-hud/releases). You need Windows 11, or
 Windows 10 version 2004 or later (only tested on Windows 11).
+
+Already have the app from a zip? Just run the installer. It closes the old copy and takes your settings along, and then
+you can delete the old folder. If you don't want an installer, the zip is still there: extract it to a folder where it
+can stay and open `battery-hud.exe`.
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/panel-dark.png">
@@ -50,7 +54,8 @@ Windows 10 version 2004 or later (only tested on Windows 11).
 <details>
 <summary><b>Settings file</b></summary>
 
-The panel has the usual settings. For the others, edit `appsettings.json` beside the program, then start the app again.
+The panel has the usual settings. For the others, edit `appsettings.json`, then start the app again. It is in
+`%LOCALAPPDATA%\Programs\Battery HUD`, or beside `battery-hud.exe` if you use the zip.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -86,6 +91,9 @@ the app does not use the internet at all.
 without serial numbers or Bluetooth names. If you then choose **Open GitHub**, your browser opens a form with this text
 in it, so GitHub gets it at that moment. Nobody else can read it until you submit the form.
 
+The app also keeps a small problem log: when it started, why it closed, whether it found the keyboard screen, and errors.
+It stays on your PC, never gets bigger than 64 KB, and your user name is left out.
+
 </details>
 
 <details>
@@ -93,9 +101,11 @@ in it, so GitHub gets it at that moment. Nobody else can read it until you submi
 
 If a device or the keyboard screen is missing, click **Something missing?** in the panel. For everything else, please
 [open an issue](https://github.com/UvejsGj/battery-hud/issues) with your mouse, your keyboard and the version (at the
-bottom of the settings).
+bottom of the settings). If the app crashed or closed by itself, click **Problem log** in the settings and copy the last
+lines into the issue.
 
-If you want to look closer yourself, run one of the tools in the `tools` folder from a terminal:
+If you want to look closer yourself, run one of the tools in the `tools` folder (beside `appsettings.json`, see above)
+from a terminal:
 
 - `battery-probe.exe` prints the battery of every device it finds, except AirPods. `battery-probe.exe 60` reads
   60 times.
@@ -114,14 +124,17 @@ Good to know:
 - If **Do not disturb** is on in Windows, notifications only go to the notification center. The icon turns red anyway
   when a battery is low, until you charge the device. For AirPods, the emptier one in use counts.
 - Right-click the icon for a plain menu with the same settings.
-- Beta 5 and older cannot update themselves. Exit them, then install the new version as above.
+- Opening the app again while it runs opens the panel.
+- Beta 5 and older cannot update themselves. Run the installer instead, it keeps your settings.
 
 </details>
 
 <details>
 <summary><b>Remove the app</b></summary>
 
-Turn off **Start with Windows** in the settings, choose **Exit** and delete the folder.
+Uninstall **Battery HUD** in the Windows settings, under **Apps**. That also deletes its settings and the problem log.
+
+If you use the zip: turn off **Start with Windows** in the settings, choose **Exit** and delete the folder.
 
 </details>
 
@@ -135,7 +148,8 @@ cargo run --release
 cargo test
 ```
 
-`release.ps1` builds the zip. If a build stops with `LNK1104`, the folder's path is too long for Microsoft's
+`release.ps1` builds the zip, and also the installer if you have [Inno Setup 7](https://jrsoftware.org/isinfo.php)
+(`-Iscc` tells it where `ISCC.exe` is). If a build stops with `LNK1104`, the folder's path is too long for Microsoft's
 linker: move the project, or set `CARGO_TARGET_DIR` to a short path.
 
 </details>
@@ -153,6 +167,8 @@ How the other devices report their battery was worked out by [rivalcfg](https://
 [OpenRazer](https://github.com/openrazer/openrazer) (Razer), [Solaar](https://github.com/pwr-Solaar/Solaar)
 (Logitech) and [BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) (several of these). This
 app uses what they found out, not their code.
+
+The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) by Jordan Russell and Martijn Laan.
 
 MIT license, see [LICENSE.txt](LICENSE.txt). Included libraries are listed in [THIRD-PARTY.txt](THIRD-PARTY.txt).
 

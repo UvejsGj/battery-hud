@@ -339,7 +339,7 @@ fn settings_have_all_choices() {
         "Start with Windows",
         "Look for updates",
         "Asks GitHub once a day",
-        concat!("Version ", env!("CARGO_PKG_VERSION"), "|Exit"),
+        concat!("Version ", env!("CARGO_PKG_VERSION"), "|Problem log|Exit"),
     ]);
     assert_eq!(clicks(&shown), [
         Click::Open(Screen::Devices),
@@ -355,6 +355,7 @@ fn settings_have_all_choices() {
         change(Change::NotifyWhenFull),
         Click::Do(Action::Autostart),
         change(Change::CheckForUpdates),
+        Click::Do(Action::OpenLog),
         Click::Do(Action::Exit),
     ]);
 }

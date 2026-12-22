@@ -475,12 +475,9 @@ impl Builder<'_> {
         self.y += GAP;
 
         let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
-        self.text(version, area(LEFT, self.y, 264.0, 32.0), Font::Small, colors.text2, Align::Left);
-        let exit = area(LEFT + INNER - 52.0, self.y, 52.0, 32.0);
-        self.fill(exit, 4.0, colors.control);
-        self.shapes.push(Shape::Border { area: exit, radius: 4.0, color: colors.border });
-        self.text("Exit", exit, Font::Normal, colors.text, Align::Center);
-        self.button(exit, 4.0, Click::Do(Action::Exit));
+        self.text(version, area(LEFT, self.y, 160.0, 32.0), Font::Small, colors.text2, Align::Left);
+        self.small_button("Problem log", area(LEFT + INNER - 156.0, self.y, 96.0, 32.0), Action::OpenLog);
+        self.small_button("Exit", area(LEFT + INNER - 52.0, self.y, 52.0, 32.0), Action::Exit);
         self.y += 32.0 + GAP;
     }
 
@@ -544,6 +541,13 @@ impl Builder<'_> {
             let line = Shape::Line { x: LEFT + 1.0, y: y - 1.0, width: INNER - 2.0, color: self.colors.line };
             self.shapes.push(line);
         }
+    }
+
+    fn small_button(&mut self, text: &str, place: Area, action: Action) {
+        self.fill(place, 4.0, self.colors.control);
+        self.shapes.push(Shape::Border { area: place, radius: 4.0, color: self.colors.border });
+        self.text(text, place, Font::Normal, self.colors.text, Align::Center);
+        self.button(place, 4.0, Click::Do(action));
     }
 
     fn icon_button(&mut self, icon: Icon, x: f32, y: f32, color: Color, click: Click) {

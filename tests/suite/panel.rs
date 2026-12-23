@@ -772,3 +772,21 @@ fn ends_up_where_it_belongs() {
         assert!(!panel.glide.is_moving(), "state {index}");
     }
 }
+
+/// Then its picture can be used again, instead of drawing all of it for every step.
+#[test]
+fn a_page_stays_the_same_while_it_only_moves_as_a_whole() {
+    let all = [mouse()];
+    let mut panel = Moving::new();
+    panel.at(0, |glide| moving_devices(&all, &[], &[], glide));
+    let still = panel.at(1000, |glide| moving_devices(&all, &[], &[], glide));
+
+    let click = panel.start + Duration::from_millis(1000);
+    for thing in [Thing::Panel, Thing::Page] {
+        panel.glide.again(thing, click, Duration::from_millis(200));
+    }
+    assert_eq!(panel.at(1050, |glide| moving_devices(&all, &[], &[], glide)), still);
+
+    panel.glide.again(Thing::Refresh, click, Duration::from_millis(200));
+    assert_ne!(panel.at(1050, |glide| moving_devices(&all, &[], &[], glide)), still, "the icon of the button turns");
+}

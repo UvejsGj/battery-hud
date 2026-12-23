@@ -122,3 +122,23 @@ fn a_light_comes_by_every_few_seconds() {
     passes(800 + 2400);
     passes(800 + 1000 * 2400);
 }
+
+/// It takes a moment until a new window is there. Without this, the start of the movement would be over by then.
+#[test]
+fn everything_can_begin_a_little_later() {
+    let start = Instant::now();
+    let after = |ms| start + Duration::from_millis(ms);
+    let mut glide = Glide::new(true, start);
+    glide.again(Thing::Panel, start, Duration::from_millis(100));
+    glide.to(Thing::Switch("a"), 0.0, 1.0, Duration::from_millis(100));
+
+    glide.start_over(after(40));
+
+    assert_eq!(glide.part(&Thing::Panel), 0.0);
+    assert_eq!(glide.to(Thing::Switch("a"), 0.0, 1.0, Duration::from_millis(100)), 0.0);
+    glide.set_time(after(139));
+    assert!(glide.is_moving());
+    glide.set_time(after(140));
+    assert!(!glide.is_moving());
+    assert_eq!(glide.part(&Thing::Panel), 1.0);
+}

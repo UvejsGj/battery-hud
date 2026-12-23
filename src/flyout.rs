@@ -175,6 +175,11 @@ pub fn open(owner: HWND, content: Content, icon: POINT) -> Result<()> {
         let _ = ShowWindow(window, SW_SHOW);
         let _ = SetForegroundWindow(window);
         let _ = UpdateWindow(window);
+        // All of this took a while, and nobody saw anything move yet.
+        with(|panel| {
+            panel.opened = Instant::now();
+            panel.glide.start_over(panel.opened);
+        });
     }
     Ok(())
 }
@@ -354,8 +359,13 @@ fn run(window: HWND, click: Click) {
             with(|panel| panel.turn_to(screen, Instant::now()));
             refresh();
             // Who uses the keyboard goes on from the first button.
-            with(|panel| panel.focused = panel.focused.take().and_then(|_| panel.view.next(None, true).cloned()));
-            redraw(window);
+            let uses_keyboard = with(|panel| {
+                panel.focused = panel.focused.take().and_then(|_| panel.view.next(None, true).cloned());
+                panel.focused.is_some()
+            });
+            if uses_keyboard == Some(true) {
+                redraw(window);
+            }
         }
         Click::Do(action) => {
             if action == Action::Refresh {
@@ -381,7 +391,7 @@ fn key(window: HWND, key: VIRTUAL_KEY, repeated: bool) {
         VK_TAB | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN => {
             let forward = matches!(key, VK_RIGHT | VK_DOWN) || key == VK_TAB && !shift;
             with(|panel| {
-                panel.focused = panel.view.next(panel.focused.as_ref(), forward).cloned();
+                (panel.focused, panel.picture) = (panel.view.next(panel.focused.as_ref(), forward).cloned(), None);
                 panel.scroll_to_focus();
             });
             refresh();
@@ -414,8 +424,11 @@ impl Panel {
         let Panel { content, look, glide, .. } = self;
         glide.set_time(now);
         let measure = |text: &str, font| look.measure(text, font);
-        self.view = (content.view)(self.owner, self.screen, look.colors, glide, &measure);
-        self.picture = Some(self.look.draw(&self.view, self.hovered.as_ref(), self.focused.as_ref()));
+        let view = (content.view)(self.owner, self.screen, look.colors, glide, &measure);
+        if view != self.view {
+            (self.view, self.picture) = (view, None);
+        }
+        self.picture = Some(self.take_picture());
 
         let distance = self.look.pixels(DISTANCE);
         let (width, full) = self.look.size(&self.view);
@@ -444,6 +457,7 @@ impl Panel {
         (self.screen, self.scrolled) = (screen, 0);
     }
 
+    /// Draws the view only if that was not done yet.
     fn take_picture(&mut self) -> Drawing {
         let picture = self.picture.take();
         picture.unwrap_or_else(|| self.look.draw(&self.view, self.hovered.as_ref(), self.focused.as_ref()))

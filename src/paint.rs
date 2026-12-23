@@ -199,16 +199,19 @@ impl<'a> Canvas<'a> {
     /// `part` tells how much of it can be seen.
     pub fn lay(&mut self, picture: &[u32], shift: i32, part: f32, ground: u32) {
         let width = self.width as i32;
+        let mut add = repeated(|(old, new): (u32, u32)| {
+            let channel = |shift: u32| {
+                let [old, new, ground] = [old, new, ground].map(|color| (color >> shift & 0xff) as f32);
+                ((old + (new - ground) * part).round().clamp(0.0, 255.0) as u32) << shift
+            };
+            channel(0) | channel(8) | channel(16)
+        });
         for (line, from) in self.pixels.chunks_mut(self.width).zip(picture.chunks(self.width)) {
             for x in shift.max(0)..width.min(width + shift) {
                 let new = from[(x - shift) as usize];
                 if new != ground {
                     let pixel = &mut line[x as usize];
-                    let channel = |shift: u32| {
-                        let [old, new, ground] = [*pixel, new, ground].map(|color| (color >> shift & 0xff) as f32);
-                        ((old + (new - ground) * part).round().clamp(0.0, 255.0) as u32) << shift
-                    };
-                    *pixel = channel(0) | channel(8) | channel(16);
+                    *pixel = add((*pixel, new));
                 }
             }
         }
@@ -226,7 +229,7 @@ impl<'a> Canvas<'a> {
     }
 
     fn fill(&mut self, area: Pixels, radius: f32, color: Color) {
-        self.mix(area, color, |x, y| area.cover(radius, x, y));
+        self.mix_box(area, radius.ceil() as i32, color, |x, y| area.cover(radius, x, y));
     }
 
     fn border(&mut self, area: Pixels, radius: f32, color: Color) {
@@ -234,7 +237,8 @@ impl<'a> Canvas<'a> {
         let Pixels { left, top, right, bottom } = area;
         let inner = Pixels { left: left + thin, top: top + thin, right: right - thin, bottom: bottom - thin };
         let inner_radius = (radius - thin as f32).max(0.0);
-        self.mix(area, color, |x, y| area.cover(radius, x, y) - inner.cover(inner_radius, x, y));
+        let edge = thin.max(radius.ceil() as i32);
+        self.mix_box(area, edge, color, |x, y| area.cover(radius, x, y) - inner.cover(inner_radius, x, y));
     }
 
     fn icon(&mut self, icon: Icon, area: &Area, color: Color, turn: f32) {
@@ -246,9 +250,26 @@ impl<'a> Canvas<'a> {
             (left + (12.0 + x * cos - y * sin) * scale, top + (12.0 + x * sin + y * cos) * scale)
         };
         let pieces: Vec<_> = pieces(icon.path()).into_iter().map(|(from, to)| (place(from), place(to))).collect();
-        self.mix(self.pixels_of(area), color, |x, y| {
-            let at = (x as f32 + 0.5, y as f32 + 0.5);
-            let distance = pieces.iter().map(|piece| distance(at, *piece)).fold(f32::INFINITY, f32::min);
+
+        // How far each pixel is from the nearest piece. Each piece only looks at the pixels that it can color.
+        let area = self.pixels_of(area);
+        let width = (area.right - area.left).max(0);
+        let mut nearest = vec![f32::INFINITY; (width * (area.bottom - area.top).max(0)) as usize];
+        let index = |x: i32, y: i32| ((y - area.top) * width + x - area.left) as usize;
+        let reach = STROKE * scale / 2.0 + 1.0;
+        for &(from, to) in &pieces {
+            let first = |a: f32, b: f32| (a.min(b) - reach).floor() as i32;
+            let end = |a: f32, b: f32| (a.max(b) + reach).ceil() as i32;
+            for y in first(from.1, to.1).max(area.top)..end(from.1, to.1).min(area.bottom) {
+                for x in first(from.0, to.0).max(area.left)..end(from.0, to.0).min(area.right) {
+                    let distance = distance((x as f32 + 0.5, y as f32 + 0.5), (from, to));
+                    let nearest = &mut nearest[index(x, y)];
+                    *nearest = nearest.min(distance);
+                }
+            }
+        }
+        self.mix(area, color, |x, y| {
+            let (at, distance) = ((x as f32 + 0.5, y as f32 + 0.5), nearest[index(x, y)]);
             let inside = match icon {
                 Icon::Bolt if is_inside(at, &pieces) => distance,
                 Icon::Bolt => -distance,
@@ -297,13 +318,56 @@ impl<'a> Canvas<'a> {
                 let part = cover(x, y) * strength;
                 if part > 0.0 {
                     let pixel = &mut self.pixels[(y * width + x) as usize];
-                    let channel = |shift: u32| {
-                        let (old, new) = ((*pixel >> shift & 0xff) as f32, (color >> shift & 0xff) as f32);
-                        ((old + (new - old) * part).round() as u32) << shift
-                    };
-                    *pixel = channel(0) | channel(8) | channel(16);
+                    *pixel = mixed(*pixel, color, part);
                 }
             }
+        }
+    }
+
+    /// The same for a box where `cover` only changes along a line in the first and last `edge` pixels. Everything
+    /// between them gets the same, so it is much faster.
+    fn mix_box(&mut self, area: Pixels, edge: i32, color: Color, cover: impl Fn(i32, i32) -> f32) {
+        let (left, right) = (area.left + edge, area.right - edge);
+        if left >= right {
+            return self.mix(area, color, cover);
+        }
+        self.mix(Pixels { right: left, ..area }, color, &cover);
+        self.mix(Pixels { left: right, ..area }, color, &cover);
+
+        let height = (self.pixels.len() / self.width) as i32;
+        let columns = left.clamp(0, self.width as i32) as usize..right.clamp(0, self.width as i32) as usize;
+        let strength = (color >> 24) as f32 / 255.0;
+        for y in area.top.max(0)..area.bottom.min(height) {
+            let part = cover(left, y) * strength;
+            let line = &mut self.pixels[y as usize * self.width..][columns.clone()];
+            if part == 1.0 {
+                line.fill(color & 0xff_ffff);
+            } else if part > 0.0 {
+                let mut mix = repeated(|old| mixed(old, color, part));
+                line.iter_mut().for_each(|pixel| *pixel = mix(*pixel));
+            }
+        }
+    }
+}
+
+/// What a pixel becomes when `part` of it gets this color.
+fn mixed(old: u32, color: Color, part: f32) -> u32 {
+    let channel = |shift: u32| {
+        let (old, new) = ((old >> shift & 0xff) as f32, (color >> shift & 0xff) as f32);
+        ((old + (new - old) * part).round() as u32) << shift
+    };
+    channel(0) | channel(8) | channel(16)
+}
+
+/// Pixels beside each other are often the same. Then the last answer is good for the next one too.
+fn repeated<T: Copy + PartialEq>(answer: impl Fn(T) -> u32) -> impl FnMut(T) -> u32 {
+    let mut last = None;
+    move |question| match last {
+        Some((asked, answered)) if asked == question => answered,
+        _ => {
+            let answered = answer(question);
+            last = Some((question, answered));
+            answered
         }
     }
 }

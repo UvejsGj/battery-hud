@@ -88,6 +88,12 @@ impl Glide {
         }
     }
 
+    /// What moves goes back to where it came from, and begins `now`.
+    pub fn start_over(&mut self, now: Instant) {
+        self.now = now;
+        self.ways.values_mut().for_each(|way| way.start = now);
+    }
+
     /// How far it is. 1 also stands for something that never began.
     pub fn part(&self, thing: &Thing) -> f32 {
         self.ways.get(thing).map_or(1.0, |way| way.at(self.now))

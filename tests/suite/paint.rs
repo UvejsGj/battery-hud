@@ -1,5 +1,6 @@
 use battery_hud::paint::{Canvas, Icon};
 use battery_hud::panel::{Area, Shape};
+use std::time::Instant;
 
 const PAPER: u32 = 0x00ff_ffff;
 const INK: u32 = 0xff00_0000;
@@ -178,5 +179,31 @@ fn nothing_happens_outside() {
         ] {
             drawn(16, 1.0, &shape);
         }
+    }
+}
+
+/// Or the panel is too slow for the screen when something moves. A light is different at every pixel, a card is not.
+#[test]
+fn the_plain_middle_of_a_box_takes_almost_no_time() {
+    const SIZE: usize = 600;
+    let all = area(0.0, 0.0, SIZE as f32, SIZE as f32);
+    let time = |shape: &Shape| {
+        let draw = |_| {
+            let mut pixels = vec![PAPER; SIZE * SIZE];
+            let start = Instant::now();
+            Canvas::new(&mut pixels, SIZE, 1.0).draw(shape);
+            start.elapsed()
+        };
+        (0..5).map(draw).min().unwrap()
+    };
+
+    let every_pixel = time(&Shape::Light { area: all, at: 0.5 });
+    for shape in [
+        fill(all, 8.0),
+        Shape::Fill { area: all, radius: 8.0, color: 0x8000_0000 },
+        Shape::Border { area: all, radius: 8.0, color: INK },
+    ] {
+        let time = time(&shape);
+        assert!(time * 4 < every_pixel, "{time:?} is not much less than {every_pixel:?} for {shape:?}");
     }
 }

@@ -165,7 +165,7 @@ pub enum Align {
     Right,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum Shape {
     Fill { area: Area, radius: f32, color: Color },
     /// The edge of a box.
@@ -189,14 +189,14 @@ pub enum Click {
     Do(Action),
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Button {
     pub area: Area,
     pub radius: f32,
     pub click: Click,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct View {
     pub height: f32,
     /// From the lowest to the highest one.

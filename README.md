@@ -27,11 +27,10 @@ can stay and open `battery-hud.exe`.
   <img src="assets/readme/panel-light.png" alt="Click the icon near the clock. Your batteries: a panel shows what is on your keyboard right now, and every device with its battery. The eye hides a device from the keyboard, and it stops warning you. A page for each device: click one to see its last 7 days, and when you last charged it. How long they last: the app learns it from your own use, and the first number takes a few hours. Something missing? The app lists the devices it can see, and opens GitHub so you can tell me. Your settings: how often to switch devices, when to warn about a low battery, when to turn the keyboard screen off, what the icon near the clock shows, tell when a battery is full, start with Windows, and look for updates. Changes apply right away.">
 </picture></p>
 
-Click a device in the panel for its own page: a chart of the last 7 days, how long a full charge lasts and when you last
-charged it. The chart starts empty and fills up while the app runs.
-
-The icon near the clock shows how full your emptiest battery is. In the settings you can change it to a number or back to
-the logo, and on the page of a device you can choose that one instead. It turns red when a battery is low.
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/device-dark.png">
+  <img src="assets/readme/device-light.png" alt="Click a device to see more. Its page shows how full it is, a chart of the last 7 days, the time left, how long a full charge lasts, and when you last charged it. The chart starts empty and fills up while the app runs. The icon near the clock shows your emptiest battery. In the settings you can choose how it looks: a battery, the exact percent as a number, or just the logo. All three turn red when a battery is low. With the switch Show in the tray icon you pick this device for the icon, instead of the emptiest one.">
+</picture></p>
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/updates-dark.png">

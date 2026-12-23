@@ -1,11 +1,12 @@
 //! What is in the menu of the tray icon. `tray` shows it.
 
-use crate::settings::{Change, Settings};
+use crate::settings::{Change, Settings, TrayIcon};
 
 /// The usual choices.
 pub const PAGE_SECONDS: [u64; 3] = [3, 5, 10];
 pub const LOW_BATTERY: [u8; 3] = [0, 10, 20];
 pub const SCREEN_OFF: [u64; 3] = [0, 5, 15];
+pub const TRAY_ICONS: [TrayIcon; 3] = [TrayIcon::Logo, TrayIcon::Battery, TrayIcon::Number];
 
 pub struct Menu {
     pub settings: Settings,
@@ -74,12 +75,20 @@ impl Menu {
                 text: "Turn the keyboard screen off".into(),
                 items: choices(SCREEN_OFF, settings.screen_off_minutes, after, Change::ScreenOff),
             },
+            Item::Group {
+                text: "Tray icon".into(),
+                items: TRAY_ICONS.map(|icon| self.tray_icon(icon)).into(),
+            },
             choice("Look for updates", settings.check_for_updates, Action::Change(Change::CheckForUpdates)),
             choice("Start with Windows", autostart, Action::Autostart),
             choice("Open the problem log", false, Action::OpenLog),
             choice("Exit", false, Action::Exit),
         ]);
         items
+    }
+
+    fn tray_icon(&self, icon: TrayIcon) -> Item {
+        choice(format!("{icon:?}"), icon == self.settings.tray_icon, Action::Change(Change::TrayIcon(icon)))
     }
 
     /// Hidden devices are listed even if they are away, so that they can be shown again.

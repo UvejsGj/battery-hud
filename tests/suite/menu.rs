@@ -1,5 +1,5 @@
 use battery_hud::menu::{Action, Item, Menu, Update};
-use battery_hud::settings::{Change, Settings};
+use battery_hud::settings::{Change, Settings, TrayIcon};
 
 fn menu(devices: &[&str], change: impl Fn(&mut Settings)) -> Menu {
     let mut settings = Settings::default();
@@ -62,6 +62,10 @@ fn everything_is_in_the_menu() {
         "  Never",
         "  *After 5 minutes away",
         "  After 15 minutes away",
+        "Tray icon >",
+        "  Logo",
+        "  *Battery",
+        "  Number",
         "*Look for updates",
         "*Start with Windows",
         "Open the problem log",
@@ -82,6 +86,7 @@ fn every_choice_does_what_it_says() {
     assert_eq!(of("Tell when a battery is full"), Action::Change(Change::NotifyWhenFull));
     assert_eq!(of("Never"), Action::Change(Change::ScreenOff(0)));
     assert_eq!(of("After 15 minutes away"), Action::Change(Change::ScreenOff(15)));
+    assert_eq!(of("Number"), Action::Change(Change::TrayIcon(TrayIcon::Number)));
     assert_eq!(of("Look for updates"), Action::Change(Change::CheckForUpdates));
     assert_eq!(of("Start with Windows"), Action::Autostart);
     assert_eq!(of("Exit"), Action::Exit);

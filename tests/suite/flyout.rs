@@ -6,7 +6,7 @@ use battery_hud::settings::Settings;
 use battery_hud::updater::Report;
 use std::time::Instant;
 
-const FONTS: [Font; 4] = [Font::Title, Font::Strong, Font::Normal, Font::Small];
+const FONTS: [Font; 5] = [Font::Title, Font::Strong, Font::Normal, Font::Small, Font::Big];
 
 fn text(text: &str, area: Area, align: Align) -> Shape {
     Shape::Text { text: text.into(), area, font: Font::Normal, color: 0xff00_0000, align, wrap: false }

@@ -207,3 +207,48 @@ fn the_plain_middle_of_a_box_takes_almost_no_time() {
         assert!(time * 4 < every_pixel, "{time:?} is not much less than {every_pixel:?} for {shape:?}");
     }
 }
+
+/// Fills 30 dots with this chart, 5 dots from the edges.
+fn chart(scale: f32, lines: &[&[(f32, f32)]]) -> Vec<Vec<u8>> {
+    let lines = lines.iter().map(|line| line.to_vec()).collect();
+    drawn((40.0 * scale) as usize, scale, &Shape::Chart { area: area(5.0, 5.0, 30.0, 30.0), lines, color: INK })
+}
+
+#[test]
+fn a_chart_has_a_line_with_a_soft_color_below() {
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let pixels = chart(scale, &[&[(0.0, 0.5), (1.0, 0.5)]]);
+        let at = |x: f32, y: f32| pixels[(y * scale) as usize][(x * scale) as usize];
+        assert_eq!((at(20.0, 5.5), at(20.0, 17.0)), (0, 0), "nothing above it at {scale}");
+        let column: f32 = pixels.iter().map(|row| row[(20.0 * scale) as usize]).filter(|p| *p > 100).map(f32::from).sum();
+        assert!((column / 255.0 - 2.0 * scale).abs() < 0.8, "the line is {} thick at {scale}", column / 255.0);
+        let below = at(20.0, 30.0);
+        assert!((20..70).contains(&below), "{below} at {scale}");
+        assert_eq!((at(20.0, 36.0), at(37.5, 30.0), at(2.0, 30.0)), (0, 0, 0), "nothing around it at {scale}");
+    }
+}
+
+/// Nobody knows what happened there.
+#[test]
+fn a_gap_in_a_chart_only_has_a_faint_line() {
+    let pixels = chart(2.0, &[&[(0.0, 0.5), (0.3, 0.5)], &[(0.7, 0.5), (1.0, 0.5)]]);
+    let (known, gap) = (pixels[40][20], pixels[40][40]);
+    assert!(known == 255 && (40..140).contains(&gap), "{known} {gap}");
+    assert_eq!(pixels[60][40], 0, "there is no color below");
+    assert!(pixels[60][20] > 0);
+}
+
+/// A battery that charges fast goes nearly straight up.
+#[test]
+fn steep_lines_of_a_chart_have_no_holes() {
+    let pixels = chart(1.0, &[&[(0.0, 0.0), (0.5, 0.0), (0.505, 1.0), (1.0, 1.0)]]);
+    for (y, row) in pixels.iter().enumerate().take(34).skip(6) {
+        let darkest = row[18..24].iter().max().unwrap();
+        assert!(*darkest > 200, "{darkest} in line {y}");
+    }
+}
+
+#[test]
+fn an_empty_chart_is_empty() {
+    assert_eq!(ink(&chart(1.0, &[])), 0.0);
+}

@@ -23,7 +23,21 @@ pub struct Settings {
     pub notify_when_full: bool,
     /// How long the keyboard screen stays on when nobody is there. 0 means always.
     pub screen_off_minutes: u64,
+    pub tray_icon: TrayIcon,
+    /// The name of the device in the tray icon, or None for the one with the emptiest battery.
+    pub tray_device: Option<String>,
     pub air_pods: AirPodsSettings,
+}
+
+/// What the icon near the clock shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub enum TrayIcon {
+    Logo,
+    /// A battery that is as full as the one of the device.
+    #[default]
+    Battery,
+    /// How many percent it has.
+    Number,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -47,6 +61,8 @@ impl Default for Settings {
             low_battery_percent: 20,
             notify_when_full: true,
             screen_off_minutes: 5,
+            tray_icon: TrayIcon::default(),
+            tray_device: None,
             air_pods: AirPodsSettings::default(),
         }
     }
@@ -69,6 +85,9 @@ pub enum Change {
     NotifyWhenFull,
     /// In minutes.
     ScreenOff(u64),
+    TrayIcon(TrayIcon),
+    /// Shows this device in the tray icon, or no longer.
+    TrayDevice(String),
     /// On or off.
     CheckForUpdates,
 }
@@ -102,6 +121,10 @@ impl Settings {
             Change::LowBattery(percent) => self.low_battery_percent = *percent,
             Change::NotifyWhenFull => self.notify_when_full = !self.notify_when_full,
             Change::ScreenOff(minutes) => self.screen_off_minutes = *minutes,
+            Change::TrayIcon(icon) => self.tray_icon = *icon,
+            Change::TrayDevice(name) => {
+                self.tray_device = Some(name.clone()).filter(|name| self.tray_device.as_ref() != Some(name));
+            }
             Change::CheckForUpdates => self.check_for_updates = !self.check_for_updates,
         }
     }

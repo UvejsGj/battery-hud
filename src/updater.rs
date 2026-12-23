@@ -1,6 +1,7 @@
-use crate::battery_life::BatteryLife;
+use crate::battery_life::{BatteryLife, Life};
 use crate::display::{self, Entry, Page};
 use crate::full_battery::FullBattery;
+use crate::history::Clock;
 use crate::low_battery::LowBattery;
 use crate::model::{DeviceId, DeviceStatus, Kind, Other, PodsStatus};
 use crate::settings::Settings;
@@ -54,8 +55,9 @@ pub struct Report {
     pub reached: bool,
     /// The names of all devices since the start, also of hidden ones and those that went away.
     pub names: Vec<String>,
-    /// How many hours of use are left, by the names of the devices. Only where that is known.
-    pub hours: HashMap<String, f64>,
+    /// What is known about the batteries, by the names of the devices.
+    pub life: HashMap<String, Life>,
+    pub clock: Clock,
     /// Whether a battery is low.
     pub low: bool,
     /// The names and levels of those that just became low.
@@ -229,7 +231,8 @@ impl<M: Mouse, D: Display> Updater<M, D> {
                 self.seen.insert(index.min(self.seen.len()), name.clone());
             }
         }
-        let hours = self.battery_life.watch(&all, now);
+        let clock = Clock::now();
+        let life = self.battery_life.watch(&all, now, clock.now);
         let shown = self.entries(now);
         let (low, warnings) = self.low_battery.check(&shown, self.options.low_battery);
         let mut full = self.full_battery.check(&shown);
@@ -237,7 +240,7 @@ impl<M: Mouse, D: Display> Updater<M, D> {
             full.clear();
         }
         let page = self.shown.clone().unwrap_or_default();
-        Report { all, shown, page, reached: self.reached, names: self.seen.clone(), hours, low, warnings, full }
+        Report { all, shown, page, reached: self.reached, names: self.seen.clone(), life, clock, low, warnings, full }
     }
 
     fn read_mouse(&mut self, now: Instant) {

@@ -24,8 +24,14 @@ can stay and open `battery-hud.exe`.
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/panel-dark.png">
-  <img src="assets/readme/panel-light.png" alt="Click the icon near the clock. Your batteries: a panel shows what is on your keyboard right now, and every device with its battery. The eye hides a device from the keyboard, and it stops warning you. How long they last: the app learns it from your own use, and the first number takes a few hours. Something missing? The app lists the devices it can see, and opens GitHub so you can tell me. Your settings: how often to switch devices, when to warn about a low battery, when to turn the keyboard screen off, tell when a battery is full, start with Windows, and look for updates. Changes apply right away.">
+  <img src="assets/readme/panel-light.png" alt="Click the icon near the clock. Your batteries: a panel shows what is on your keyboard right now, and every device with its battery. The eye hides a device from the keyboard, and it stops warning you. A page for each device: click one to see its last 7 days, and when you last charged it. How long they last: the app learns it from your own use, and the first number takes a few hours. Something missing? The app lists the devices it can see, and opens GitHub so you can tell me. Your settings: how often to switch devices, when to warn about a low battery, when to turn the keyboard screen off, what the icon near the clock shows, tell when a battery is full, start with Windows, and look for updates. Changes apply right away.">
 </picture></p>
+
+Click a device in the panel for its own page: a chart of the last 7 days, how long a full charge lasts and when you last
+charged it. The chart starts empty and fills up while the app runs.
+
+The icon near the clock shows how full your emptiest battery is. In the settings you can change it to a number or back to
+the logo, and on the page of a device you can choose that one instead. It turns red when a battery is low.
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/updates-dark.png">
@@ -68,6 +74,8 @@ The panel has the usual settings. For the others, edit `appsettings.json`, then 
 | `LowBatteryPercent` | 20 | **Low battery warning** in the panel. Any number works here, and 0 means off. |
 | `NotifyWhenFull` | true | **Tell when a battery is full** in the panel |
 | `ScreenOffMinutes` | 5 | **Turn the keyboard screen off** in the panel. Any number works here, and 0 means never. |
+| `TrayIcon` | "Battery" | **Tray icon** in the panel: "Logo", "Battery" or "Number" |
+| `TrayDevice` | null | The name of the device with **Show in the tray icon**. With null it's the emptiest battery. |
 | `AirPods.MinRssi` | -65 | Ignore AirPods with a weaker signal than this (dBm) |
 | `AirPods.ModelId` | null | Only accept this model (decimal), to ignore other people's AirPods |
 
@@ -85,8 +93,12 @@ time first: about 4% of the battery, or two steps if the device only reports eve
 - There are no hours while a device charges or is hidden, for devices that only report rough levels (such as 25%, 50%
   and 75%), and for two devices with the same name.
 
-What it has learned is in `battery-life.json`, beside `appsettings.json`: the names of your devices and how fast their
-batteries drop. It stays on your PC. To start over, exit the app and delete the file.
+**Last charged** is the last time the app saw the device charge. If you charged it somewhere else, it's when the app
+noticed that the battery is fuller.
+
+What it has learned is in `battery-life.json`, beside `appsettings.json`: the names of your devices, how fast their
+batteries drop, when you last charged them and how full they were over the last 7 days. It stays on your PC. To start
+over, exit the app and delete the file.
 
 </details>
 
@@ -140,6 +152,7 @@ Good to know:
   ten seconds until it is back on the screen. G HUB is not needed.
 - If **Do not disturb** is on in Windows, notifications only go to the notification center. The icon turns red anyway
   when a battery is low, until you charge the device. For AirPods, the emptier one in use counts.
+- The icon shows the logo while no battery level is known. A device that charges only counts when all of them do.
 - Right-click the icon for a plain menu with the same settings.
 - The panel does not move if **Animation effects** are off in the Windows settings, under **Accessibility**.
 - Opening the app again while it runs opens the panel.

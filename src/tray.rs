@@ -4,13 +4,14 @@ use crate::away::{self, Away};
 use crate::display;
 use crate::flyout::{self, Content};
 use crate::glide::Glide;
+use crate::history::Clock;
 use crate::menu::{Action, Item, Menu, Update};
 use crate::model::DeviceId;
 use crate::panel::{self, Colors, Measure, Screen, View};
-use crate::settings::{Change, Settings};
+use crate::settings::{Change, Settings, TrayIcon};
 use crate::startup::Autostart;
 use crate::updater::Report;
-use crate::{hid, issue, log, motion};
+use crate::{hid, issue, log, motion, tray_icon};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, OnceLock};
@@ -69,15 +70,45 @@ struct State {
     is_away: AtomicBool,
     /// Whether the user chose Exit.
     exit_chosen: AtomicBool,
-    icon: isize,
-    icon_low: isize,
+    logo: isize,
+    logo_low: isize,
+    /// How many pixels wide and high the icon is.
+    icon_size: usize,
+    /// The last icon with a battery level.
+    drawn: Mutex<Option<Drawn>>,
     taskbar_created: u32,
 }
 
+struct Drawn {
+    /// What it shows: the percent, and whether that is low.
+    look: (TrayIcon, u8, bool),
+    icon: isize,
+}
+
 impl State {
-    fn current_icon(&self) -> HICON {
+    fn logo(&self) -> HICON {
         let low = self.report.lock().unwrap().low;
-        HICON(if low { self.icon_low } else { self.icon } as _)
+        HICON(if low { self.logo_low } else { self.logo } as _)
+    }
+
+    /// Only for the thread of the window, because the icon from before is gone after this.
+    fn current_icon(&self) -> HICON {
+        let look = {
+            let (menu, report) = (self.menu.lock().unwrap(), self.report.lock().unwrap());
+            let percent = tray_icon::level(&report, &menu.settings).and_then(|level| level.percent);
+            percent.map(|percent| (menu.settings.tray_icon, percent, report.low))
+        };
+        let Some(look) = look else { return self.logo() };
+        let mut drawn = self.drawn.lock().unwrap();
+        if let Some(drawn) = drawn.as_ref().filter(|drawn| drawn.look == look) {
+            return HICON(drawn.icon as _);
+        }
+        let (style, percent, low) = look;
+        let Ok(icon) = tray_icon::icon(style, percent, low, self.icon_size) else { return self.logo() };
+        if let Some(old) = drawn.replace(Drawn { look, icon: icon.0 as isize }) {
+            let _ = unsafe { DestroyIcon(HICON(old.icon as _)) }; // the taskbar has its own copy
+        }
+        icon
     }
 }
 
@@ -106,8 +137,10 @@ impl Tray {
                 away: Mutex::default(),
                 is_away: AtomicBool::new(false),
                 exit_chosen: AtomicBool::new(false),
-                icon: load(ICON)?.0 as isize,
-                icon_low: load(ICON_LOW)?.0 as isize,
+                logo: load(ICON)?.0 as isize,
+                logo_low: load(ICON_LOW)?.0 as isize,
+                icon_size: width.max(16) as usize,
+                drawn: Mutex::default(),
                 taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             };
             let _ = STATE.set(state);
@@ -154,9 +187,9 @@ impl Tray {
     pub fn notify(&self, title: &str, text: &str) {
         let Some(state) = STATE.get() else { return };
         let mut icon = icon_data(self.0);
-        icon.uFlags = NIF_INFO | NIF_ICON;
-        icon.dwInfoFlags = NIIF_USER; // with the icon of the app
-        icon.hIcon = state.current_icon();
+        icon.uFlags = NIF_INFO;
+        icon.dwInfoFlags = NIIF_USER; // with this icon
+        icon.hBalloonIcon = state.logo();
         copy(title, &mut icon.szInfoTitle);
         copy(text, &mut icon.szInfo);
         let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &icon) };
@@ -324,7 +357,8 @@ fn view(window: HWND, screen: Screen, colors: &Colors, glide: &mut Glide, measur
             collect_facts(Tray(window), state);
         }
     }
-    let (menu, report) = (state.menu.lock().unwrap(), state.report.lock().unwrap());
+    let (menu, mut report) = (state.menu.lock().unwrap(), state.report.lock().unwrap());
+    report.clock = Clock::now(); // the report can be older
     panel::view(screen, &menu, &report, state.autostart.is_on(), colors, glide, measure)
 }
 
@@ -374,6 +408,7 @@ fn act(window: HWND, action: Action) {
             let _ = unsafe { DestroyWindow(window) };
         }
     }
+    show_icon(window, NIM_MODIFY);
     flyout::refresh();
 }
 

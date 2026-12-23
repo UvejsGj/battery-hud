@@ -1,7 +1,9 @@
 use crate::{charging, level};
-use battery_hud::battery_life::{BatteryLife, text};
+use battery_hud::battery_life::{BatteryLife, Life, rounded, text};
 use battery_hud::display::Entry;
+use battery_hud::history::Clock;
 use battery_hud::model::{Kind, Level};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -14,19 +16,24 @@ fn entry(name: &str, level: Level) -> Entry {
 struct Pc {
     life: BatteryLife,
     now: Instant,
+    /// In seconds since 1970.
+    time: u64,
+    mouse: Life,
     hours: Option<f64>,
 }
 
 impl Pc {
     fn new(life: BatteryLife) -> Self {
-        Self { life, now: Instant::now(), hours: None }
+        Self { life, now: Instant::now(), time: 1_798_041_600, mouse: Life::default(), hours: None }
     }
 
     /// The mouse has this level for some minutes.
     fn has(&mut self, level: Level, minutes: u64) -> &mut Self {
         for _ in 0..minutes * 2 {
-            self.hours = self.life.watch(&[entry("G502", level)], self.now).get("G502").copied();
+            self.mouse = self.life.watch(&[entry("G502", level)], self.now, self.time).remove("G502").unwrap();
+            self.hours = self.mouse.left;
             self.now += Duration::from_secs(30);
+            self.time += 30;
         }
         self
     }
@@ -42,6 +49,7 @@ impl Pc {
     /// The PC sleeps, or the app does not run.
     fn is_off(&mut self, minutes: u64) -> &mut Self {
         self.now += Duration::from_secs(60 * minutes);
+        self.time += 60 * minutes;
         self
     }
 
@@ -275,14 +283,14 @@ fn newer_use_matters_more() {
 #[test]
 fn every_device_is_on_its_own() {
     let (mut life, start) = (BatteryLife::default(), Instant::now());
-    let mut hours = Default::default();
+    let mut hours = HashMap::new();
     for minute in 0..=600 {
         let now = start + Duration::from_secs(60 * minute);
         let mouse = entry("mouse", level(60 - (minute / 30) as u8));
         let headset = entry("headset", level(90 - (minute / 10) as u8));
-        hours = life.watch(&[mouse, headset], now);
+        hours = life.watch(&[mouse, headset], now, 60 * minute);
     }
-    let rounded = |name: &str| hours[name].round();
+    let rounded = |name: &str| hours[name].left.unwrap().round();
     assert_eq!((rounded("mouse"), rounded("headset")), (20.0, 5.0));
 }
 
@@ -293,14 +301,14 @@ fn two_devices_with_the_same_name_have_no_hours() {
     for minute in 0..=300 {
         let now = start + Duration::from_secs(60 * minute);
         let same = level(60 - (minute / 30) as u8);
-        assert!(life.watch(&[entry("KEYBOARD", same), entry("KEYBOARD", same)], now).is_empty());
+        assert!(life.watch(&[entry("KEYBOARD", same), entry("KEYBOARD", same)], now, 60 * minute).is_empty());
     }
 }
 
 #[test]
 fn a_device_that_was_never_found_is_no_device() {
     let nothing = Entry { name: None, ..entry("", Level::UNKNOWN) };
-    assert!(BatteryLife::default().watch(&[nothing], Instant::now()).is_empty());
+    assert!(BatteryLife::default().watch(&[nothing], Instant::now(), 0).is_empty());
 }
 
 #[test]
@@ -366,4 +374,75 @@ fn hours_are_only_as_exact_as_they_can_be() {
     for (hours, expected) in texts {
         assert_eq!(text(hours), expected, "{hours}");
     }
+}
+
+/// The page of a device tells this without the word at the end.
+#[test]
+fn a_full_battery_has_rounded_hours_too() {
+    assert_eq!([0.5, 1.6, 87.0, 137.0].map(rounded), ["Less than 1 h", "About 2 h", "About 85 h", "About 140 h"]);
+}
+
+#[test]
+fn knows_how_long_a_full_battery_lasts() {
+    let mut pc = pc();
+    pc.has(level(60), 5);
+    assert_eq!(pc.mouse.full, None);
+    pc.drains(51..=60, 30).has(level(50), 1);
+    assert!((pc.mouse.full.unwrap() - 50.0).abs() < 1.5, "{:?}", pc.mouse.full);
+    pc.has(charging(50), 5);
+    assert_eq!(pc.mouse.left, None);
+    assert!(pc.mouse.full.is_some(), "that does not depend on the level");
+}
+
+#[test]
+fn knows_when_a_battery_was_charged() {
+    let folder = Folder::new("when");
+    let mut pc = Pc::new(folder.open());
+    pc.has(level(40), 60);
+    assert_eq!(pc.mouse.charged, None);
+    let charged = pc.has(charging(45), 60).time - 30;
+    pc.has(level(60), 120);
+    assert_eq!(pc.mouse.charged, Some(charged));
+    pc.life.save();
+    assert_eq!(Pc::new(folder.open()).has(level(60), 1).mouse.charged, Some(charged));
+}
+
+/// For example with the cable in another PC.
+#[test]
+fn a_battery_that_is_much_fuller_was_charged() {
+    let mut pc = pc();
+    pc.has(level(40), 60).is_off(600);
+    let time = pc.time;
+    assert_eq!(pc.has(level(90), 10).mouse.charged, Some(time));
+}
+
+#[test]
+fn a_battery_that_recovers_was_not_charged() {
+    assert_eq!(pc().has(level(40), 60).is_off(600).has(level(43), 10).mouse.charged, None);
+}
+
+#[test]
+fn keeps_the_levels_for_the_chart() {
+    let folder = Folder::new("chart");
+    let mut pc = Pc::new(folder.open());
+    pc.drains(48..=50, 15).has(Level::UNKNOWN, 180).has(charging(60), 1);
+    let clock = Clock { now: pc.time, offset: 0 };
+    let percents = |life: &Life| -> Vec<Vec<u8>> {
+        life.history.lines(clock).iter().map(|line| line.iter().map(|point| point.1).collect()).collect()
+    };
+    assert_eq!(percents(&pc.mouse), [vec![50, 49, 48, 48], vec![60, 60]]);
+    pc.life.save();
+    let again = Pc::new(folder.open()).has(Level::UNKNOWN, 1).mouse.clone();
+    assert_eq!(percents(&again), percents(&pc.mouse));
+}
+
+/// The one from before beta 14 has no levels.
+#[test]
+fn an_older_file_still_counts() {
+    let folder = Folder::new("older");
+    let old = r#"{"G502":{"Seconds":18000.0,"Percent":10.0,"Lowest":50,"Last":50,"Since":60.0}}"#;
+    fs::write(folder.file(), old).unwrap();
+    let mut pc = Pc::new(folder.open());
+    pc.expect(50, 25.0);
+    assert_eq!(pc.mouse.charged, None);
 }

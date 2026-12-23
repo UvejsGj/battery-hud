@@ -8,6 +8,7 @@ mod full_battery;
 mod gamesense;
 mod glide;
 mod hidpp;
+mod history;
 mod issue;
 mod keyboard;
 mod log;
@@ -25,6 +26,7 @@ mod self_update;
 mod settings;
 mod startup;
 mod steelseries;
+mod tray_icon;
 mod updater;
 mod web;
 

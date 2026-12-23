@@ -1,12 +1,15 @@
 use crate::{charging, level};
+use battery_hud::battery_life::Life;
 use battery_hud::display::{Entry, Page};
 use battery_hud::glide::{Glide, Thing};
+use battery_hud::history::{Clock, History};
 use battery_hud::menu::{Action, Menu, Update};
 use battery_hud::model::{Kind, Level};
 use battery_hud::paint::Icon;
-use battery_hud::panel::{Area, Click, Colors, Font, Screen, Shape, View, WIDTH, place, rise, view};
-use battery_hud::settings::{Change, Settings};
+use battery_hud::panel::{Align, Area, Click, Colors, Font, Screen, Shape, View, WIDTH, place, rise, view};
+use battery_hud::settings::{Change, Settings, TrayIcon};
 use battery_hud::updater::Report;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 fn device(kind: Kind, name: &str, level: Level) -> Entry {
@@ -49,11 +52,43 @@ fn devices(all: &[Entry], hidden: &[&str]) -> View {
     view(Screen::Devices, &menu(hidden, Update::None), &report(all, hidden), false, &Colors::LIGHT, &mut still(), &measure)
 }
 
+/// Batteries that last this much longer.
+fn life(hours: &[(&str, f64)]) -> HashMap<String, Life> {
+    hours.iter().map(|(name, left)| (name.to_string(), Life { left: Some(*left), ..Life::default() })).collect()
+}
+
 /// The same when it is known how long these last.
 fn devices_with_hours(all: &[Entry], hidden: &[&str], hours: &[(&str, f64)], colors: &Colors) -> View {
-    let hours = hours.iter().map(|(name, hours)| (name.to_string(), *hours)).collect();
-    let report = Report { hours, ..report(all, hidden) };
+    let report = Report { life: life(hours), ..report(all, hidden) };
     view(Screen::Devices, &menu(hidden, Update::None), &report, false, colors, &mut still(), &measure)
+}
+
+/// A Wednesday, 2026-12-23 at 12:00.
+const NOON: u64 = 1_798_027_200;
+const DAY: u64 = 24 * 60 * 60;
+
+/// A battery that had these levels, some hours ago each.
+fn used(levels: &[(u8, u64)]) -> Life {
+    let mut history = History::default();
+    levels.iter().for_each(|(percent, hours)| assert!(history.add(*percent, NOON - hours * 3600)));
+    Life { left: Some(19.8), full: Some(86.0), charged: Some(NOON - DAY), history }
+}
+
+/// The page of the first device in `all`.
+fn page_with(all: &[Entry], life: Life, settings: Settings, colors: &Colors) -> View {
+    let menu = Menu { settings, ..menu(&[], Update::None) };
+    let clock = Clock { now: NOON, offset: 0 };
+    let name = all[0].name().to_string();
+    let report = Report { life: HashMap::from([(name.clone(), life)]), clock, ..report(all, &[]) };
+    view(Screen::Device((name, 0)), &menu, &report, false, colors, &mut still(), &measure)
+}
+
+fn page(entry: Entry, life: Life) -> View {
+    page_with(&[entry], life, Settings::default(), &Colors::LIGHT)
+}
+
+fn open(name: &str) -> Click {
+    Click::Open(Screen::Device((name.into(), 0)))
 }
 
 fn settings(settings: Settings, autostart: bool) -> View {
@@ -129,6 +164,11 @@ fn states() -> Vec<(&'static str, View)> {
         ("installing", with(Update::Installing)),
         ("looking", missing(None)),
         ("missing", missing(Some(&["A fact", "046d:c547 A fact with a name that is much longer than the panel is wide"]))),
+        ("page", page_with(&all[..1], used(&[(90, 150), (40, 30), (39, 29), (82, 0)]), Settings::default(), &Colors::DARK)),
+        ("page with a long name", page(all[1].clone(), used(&[(100, 0)]))),
+        ("page without a level", page(all[2].clone(), Life::default())),
+        ("page of pods", page(all[3].clone(), Life { full: Some(1234.0), ..used(&[(1, 1)]) })),
+        ("page of a device that is away", view(Screen::Device(("A".into(), 0)), &menu(&[], Update::None), &report(&all, &[]), false, &Colors::DARK, &mut still(), &measure)),
         ("settings", settings(Settings::default(), true)),
         ("own numbers", settings(Settings { page_seconds: 7, low_battery_percent: 33, screen_off_minutes: 120, ..Settings::default() }, false)),
     ]
@@ -231,8 +271,11 @@ fn a_hidden_device_stays_in_its_place_and_can_be_shown_again() {
     assert_eq!(clicks(&shown), [
         Click::Do(Action::Refresh),
         Click::Open(Screen::Settings),
+        open("G502 X PLUS"),
         change(Change::ShowDevice("G502 X PLUS".into())),
+        open("HEADSET"),
         change(Change::ShowDevice("HEADSET".into())),
+        open("AirPods"),
         change(Change::ShowDevice("AirPods".into())),
         Click::Open(Screen::Missing),
     ]);
@@ -365,6 +408,177 @@ fn the_logo_is_red_while_a_battery_is_low() {
 }
 
 #[test]
+fn a_device_has_its_own_page() {
+    let shown = page(mouse(), used(&[(90, 140), (82, 0)]));
+    assert_eq!(texts(&shown), [
+        "G502 X PLUS",
+        "82%",
+        "Last 7 days",
+        "100%",
+        "50%",
+        "0%",
+        "Thu|Fri|Sat|Sun|Mon|Tue|Today",
+        "Time left|About 20 h",
+        "A full charge lasts|About 85 h",
+        "Only counts while your PC is on",
+        "Last charged|Yesterday",
+        "Show in the tray icon",
+        "Unless another battery is low",
+    ]);
+    assert_eq!(clicks(&shown), [Click::Open(Screen::Devices), change(Change::TrayDevice("G502 X PLUS".into()))]);
+    let width = bars(&shown, &Colors::LIGHT)[0].0;
+    assert!((width - 302.0 * 0.82).abs() < 0.1, "{width}");
+}
+
+/// Otherwise one of them looks out of place.
+#[test]
+fn all_cards_of_a_page_begin_at_the_same_place() {
+    let shown = page(mouse(), used(&[(90, 140), (82, 0)]));
+    let starts: Vec<f32> = shown
+        .shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Text { area, align: Align::Left, .. } if area.y > 50.0 => Some(area.x),
+            _ => None,
+        })
+        .collect();
+    assert!(starts.len() > 6 && starts.iter().all(|x| *x == starts[0]), "{starts:?}");
+}
+
+#[test]
+fn a_new_device_says_that_the_app_is_still_learning() {
+    let life = Life { history: used(&[(83, 1), (82, 0)]).history, ..Life::default() };
+    let shown = texts(&page(mouse(), life));
+    assert_eq!(shown[2..4], ["Last 7 days", "Starts today and fills up while the app runs"]);
+    assert_eq!(shown[8..11], [
+        "A full charge lasts|Not known yet",
+        "The app learns this while you use it",
+        "Last charged|Not seen yet",
+    ]);
+}
+
+#[test]
+fn the_page_says_how_the_battery_is() {
+    let of = |level| texts(&page(device(Kind::Mouse, "A", level), used(&[(50, 0)])));
+    assert_eq!(of(level(82))[1], "82%");
+    assert_eq!(of(level(9))[1], "9%|Low");
+    assert_eq!(of(Level::UNKNOWN)[1], "--|Asleep or switched off");
+    let charging = of(charging(9));
+    assert_eq!(charging[1], "9%|Charging");
+    assert!(charging.contains(&"Last charged|Charging now".into()), "{charging:?}");
+}
+
+/// Nobody knows how long it takes to charge.
+#[test]
+fn the_time_left_is_only_there_when_it_is_known() {
+    let life = Life { left: None, ..used(&[(50, 0)]) };
+    let shown = texts(&page(device(Kind::Mouse, "A", charging(50)), life));
+    assert!(!shown.iter().any(|text| text.contains("Time left")), "{shown:?}");
+    assert!(shown.contains(&"A full charge lasts|About 85 h".into()), "{shown:?}");
+}
+
+#[test]
+fn the_page_of_pods_has_all_three_batteries() {
+    let shown = page(pods(level(8), charging(80), level(10)), used(&[(8, 0)]));
+    assert_eq!(texts(&shown)[1..3], ["8%|80%|10%", "Left|Right|Case"]);
+    let low: Vec<bool> = bars(&shown, &Colors::LIGHT).iter().map(|(_, low)| *low).collect();
+    assert_eq!(low, [true, false, false]);
+    assert_eq!(shown.lights.len(), 1);
+}
+
+#[test]
+fn devices_with_the_same_name_have_their_own_pages() {
+    let all = [device(Kind::Mouse, "A", level(82)), device(Kind::Mouse, "A", level(41))];
+    let list = clicks(&devices(&all, &[]));
+    let second = Click::Open(Screen::Device(("A".into(), 1)));
+    assert!(list.contains(&open("A")) && list.contains(&second), "{list:?}");
+    let Click::Open(screen) = second else { unreachable!() };
+    let shown = view(screen, &menu(&[], Update::None), &report(&all, &[]), false, &Colors::LIGHT, &mut still(), &measure);
+    assert_eq!(texts(&shown)[1], "41%");
+}
+
+#[test]
+fn the_page_of_a_device_that_is_gone_says_so() {
+    let screen = Screen::Device(("G915".into(), 0));
+    let shown = view(screen, &menu(&[], Update::None), &report(&[mouse()], &[]), false, &Colors::LIGHT, &mut still(), &measure);
+    assert_eq!(texts(&shown), ["G915", "Not here right now", "Switch it on, or bring it closer."]);
+    assert_eq!(clicks(&shown), [Click::Open(Screen::Devices)]);
+}
+
+/// Otherwise the switch would do nothing.
+#[test]
+fn the_tray_switch_is_only_there_when_it_does_something() {
+    let has_switch = |settings: Settings| {
+        let shown = page_with(&[mouse()], used(&[(82, 0)]), settings, &Colors::LIGHT);
+        clicks(&shown).contains(&change(Change::TrayDevice("G502 X PLUS".into())))
+    };
+    assert!(has_switch(Settings::default()));
+    assert!(has_switch(Settings { tray_icon: TrayIcon::Number, ..Settings::default() }));
+    assert!(!has_switch(Settings { tray_icon: TrayIcon::Logo, ..Settings::default() }));
+    assert!(!has_switch(Settings { hidden_devices: vec!["G502 X PLUS".into()], ..Settings::default() }));
+}
+
+/// The chart, and where its lines are on the panel.
+fn chart(view: &View) -> (Area, Vec<Vec<(f32, f32)>>) {
+    let found = view.shapes.iter().find_map(|shape| match shape {
+        Shape::Chart { area, lines, .. } => Some((*area, lines.clone())),
+        _ => None,
+    });
+    let (area, lines) = found.expect("there is a chart");
+    let place = |(x, y): &(f32, f32)| (area.x + x * area.width, area.y + (1.0 - y) * area.height);
+    (area, lines.iter().map(|line| line.iter().map(place).collect()).collect())
+}
+
+/// The lines of the grid and the names of the days have to fit to it.
+#[test]
+fn the_chart_shows_when_the_battery_was_how_full() {
+    let shown = page(mouse(), used(&[(100, 156), (50, 12), (0, 0)]));
+    let (area, lines) = chart(&shown);
+    assert_eq!(lines.len(), 3);
+    let grid: Vec<f32> = shown
+        .shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Line { x, y, width, .. } if (*x, *width) == (area.x, area.width) => Some(*y),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(grid, [area.y, area.y + area.height / 2.0, area.y + area.height]);
+    let heights: Vec<f32> = lines.iter().map(|line| line[0].1).collect();
+    assert_eq!(heights, grid, "100%, 50% and 0%");
+
+    // At noon the line is in the middle of the name of the day.
+    let day = |name: &str| {
+        let is_it = |shape: &&Shape| matches!(shape, Shape::Text { text, .. } if text == name);
+        let Some(Shape::Text { area, .. }) = shown.shapes.iter().find(is_it) else { panic!("{name} is missing") };
+        area.x + area.width / 2.0
+    };
+    assert!((lines[2][0].0 - day("Today")).abs() < 0.1, "{lines:?} {}", day("Today"));
+    let midnight = (day("Tue") + day("Today")) / 2.0;
+    assert!((lines[1][0].0 - midnight).abs() < 0.1, "{lines:?} {midnight}");
+    assert!((lines[0][0].0 - area.x).abs() < 0.1, "midnight, half a day before noon on Thursday: {lines:?}");
+}
+
+#[test]
+fn a_dot_marks_the_level_of_now() {
+    let dots = |entry: Entry| {
+        let shown = page(entry, used(&[(90, 5), (50, 0)]));
+        let end = chart(&shown).1.last().unwrap().last().copied().unwrap();
+        let is_dot = |shape: &&Shape| match shape {
+            Shape::Fill { area, .. } => {
+                area.width == 8.0
+                    && (area.x + 4.0 - end.0).abs() < 0.01
+                    && (area.y + 4.0 - end.1).abs() < 0.01
+            }
+            _ => false,
+        };
+        shown.shapes.iter().filter(is_dot).count()
+    };
+    assert_eq!(dots(device(Kind::Mouse, "A", level(50))), 1);
+    assert_eq!(dots(device(Kind::Mouse, "A", Level::UNKNOWN)), 0, "it could have changed since then");
+}
+
+#[test]
 fn settings_have_all_choices() {
     let shown = settings(Settings::default(), true);
     assert_eq!(texts(&shown), [
@@ -378,6 +592,9 @@ fn settings_have_all_choices() {
         "Turn the keyboard screen off",
         "When you are away, and while the PC is locked",
         "Never|5 min|15 min",
+        "Tray icon",
+        "Shows the battery that is the emptiest",
+        "Logo|Battery|Number",
         "Tell when a battery is full",
         "Start with Windows",
         "Look for updates",
@@ -395,6 +612,9 @@ fn settings_have_all_choices() {
         change(Change::ScreenOff(0)),
         change(Change::ScreenOff(5)),
         change(Change::ScreenOff(15)),
+        change(Change::TrayIcon(TrayIcon::Logo)),
+        change(Change::TrayIcon(TrayIcon::Battery)),
+        change(Change::TrayIcon(TrayIcon::Number)),
         change(Change::NotifyWhenFull),
         Click::Do(Action::Autostart),
         change(Change::CheckForUpdates),
@@ -406,18 +626,28 @@ fn settings_have_all_choices() {
 /// Chosen ones stand on the green of the panel.
 #[test]
 fn settings_show_what_is_chosen() {
-    let chosen = |page_seconds, low_battery_percent, screen_off_minutes| {
-        let numbers = Settings { page_seconds, low_battery_percent, screen_off_minutes, ..Settings::default() };
-        let shown = settings(numbers, false);
+    let chosen = |page_seconds, low_battery_percent, screen_off_minutes, tray_icon| {
+        let chosen = Settings { page_seconds, low_battery_percent, screen_off_minutes, tray_icon, ..Settings::default() };
+        let shown = settings(chosen, false);
         let green = |shape: &Shape| match shape {
             Shape::Text { text, color, .. } if *color == Colors::LIGHT.on_accent => Some(text.clone()),
             _ => None,
         };
         shown.shapes.iter().filter_map(green).collect::<Vec<_>>()
     };
-    assert_eq!(chosen(3, 0, 0), ["3 s", "Off", "Never"]);
-    assert_eq!(chosen(10, 20, 15), ["10 s", "20%", "15 min"]);
-    assert_eq!(chosen(7, 33, 1), ["7 s", "33%", "1 min"], "from the settings file");
+    assert_eq!(chosen(3, 0, 0, TrayIcon::Logo), ["3 s", "Off", "Never", "Logo"]);
+    assert_eq!(chosen(10, 20, 15, TrayIcon::Battery), ["10 s", "20%", "15 min", "Battery"]);
+    assert_eq!(chosen(7, 33, 1, TrayIcon::Number), ["7 s", "33%", "1 min", "Number"], "from the settings file");
+}
+
+#[test]
+fn settings_say_whose_battery_is_in_the_tray_icon() {
+    let mine = Settings { tray_device: Some("AirPods".into()), ..Settings::default() };
+    let with = |tray_icon| settings(Settings { tray_icon, ..mine.clone() }, false);
+    assert!(texts(&with(TrayIcon::Number)).contains(&"Shows AirPods, unless another battery is low".into()));
+    assert!(texts(&with(TrayIcon::Logo)).contains(&"Turns red when a battery is low".into()));
+    let hidden = settings(Settings { hidden_devices: vec!["AirPods".into()], ..mine }, false);
+    assert!(texts(&hidden).contains(&"Shows the battery that is the emptiest".into()));
 }
 
 #[test]
@@ -498,8 +728,10 @@ fn everything_has_its_own_room() {
 fn only_long_names_are_cut() {
     for (state, view) in states() {
         for shape in &view.shapes {
-            if let Shape::Text { text, area, font, wrap, .. } = shape {
-                let fits = measure(text, *font) <= area.width + 0.01 || *wrap;
+            if let Shape::Text { text, area, font, wrap, align, .. } = shape {
+                // These are cut when they do not fit to the pixel. All others may be a little too wide.
+                let spare = if *align == Align::Left { 1.0 } else { -0.01 };
+                let fits = measure(text, *font) + spare <= area.width || *wrap;
                 assert!(fits || text.starts_with("A keyboard") || text.starts_with("On your"), "{state}: {text:?} {area:?}");
             }
         }
@@ -581,8 +813,7 @@ impl Moving {
 }
 
 fn moving_devices(all: &[Entry], hidden: &[&str], hours: &[(&str, f64)], glide: &mut Glide) -> View {
-    let hours = hours.iter().map(|(name, hours)| (name.to_string(), *hours)).collect();
-    let report = Report { hours, ..report(all, hidden) };
+    let report = Report { life: life(hours), ..report(all, hidden) };
     view(Screen::Devices, &menu(hidden, Update::None), &report, false, &Colors::LIGHT, glide, &measure)
 }
 
@@ -674,7 +905,7 @@ fn what_is_chosen_glides_to_the_next_choice() {
         let view = panel.at(ms, |glide| moving_settings(settings, glide));
         let boxes: Vec<Area> =
             fills(&view).into_iter().filter(|(area, _)| area.height == 30.0).map(|(area, _)| area).collect();
-        assert_eq!(boxes.len(), 3, "one for each setting");
+        assert_eq!(boxes.len(), 4, "one for each setting");
         boxes[0].x
     };
     let (first, third) = (green(0, 3), Moving::new().at(0, |glide| {

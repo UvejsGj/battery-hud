@@ -1,6 +1,7 @@
 use crate::{charging, level};
 use battery_hud::battery_life::BatteryLife;
 use battery_hud::display::{Entry, Page};
+use battery_hud::history::Clock;
 use battery_hud::model::{DeviceId, DeviceStatus, Kind, Level, Other, PodsStatus};
 use battery_hud::settings::Settings;
 use battery_hud::updater::{Display, Event, Mouse, Options, Updater};
@@ -463,20 +464,23 @@ fn nobody_hears_about_full_batteries_that_are_hidden_or_when_it_is_switched_off(
 
 /// Also of hidden devices, so that the hours are there when they are shown again.
 #[test]
-fn the_report_has_the_hours_that_are_left() {
+fn the_report_tells_how_long_batteries_last() {
     let (mouse, _, mut updater) = setup(5);
     updater.handle([Event::Options(Options { hidden: vec!["MOUSE".into()], ..Options::from(&Settings::default()) })], Instant::now());
     let start = Instant::now();
     let mut report = updater.report(start);
-    assert!(report.hours.is_empty());
+    assert!(report.life.is_empty(), "nobody looked at the mouse yet");
     for half_minute in 0..=5 * 60 {
         let now = start + secs(30 * half_minute);
         mouse.set(level(60 - (half_minute / 60) as u8));
         updater.tick(now);
         report = updater.report(now);
     }
-    assert_eq!(report.hours.keys().collect::<Vec<_>>(), ["MOUSE"]);
-    assert!((report.hours["MOUSE"] - 27.5).abs() < 0.5, "{:?}", report.hours);
+    assert_eq!(report.life.keys().collect::<Vec<_>>(), ["MOUSE"]);
+    let mouse = &report.life["MOUSE"];
+    assert!((mouse.left.unwrap() - 27.5).abs() < 0.5, "{mouse:?}");
+    assert!((mouse.full.unwrap() - 50.0).abs() < 0.5, "{mouse:?}");
+    assert_eq!(mouse.history.lines(Clock::now()).len(), 1, "with the time of the PC: {mouse:?}");
 }
 
 #[test]

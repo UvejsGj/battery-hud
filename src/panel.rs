@@ -1,13 +1,14 @@
 //! What is in the panel that opens near the clock. `flyout` shows it and passes on the clicks.
 
-use crate::battery_life;
+use crate::battery_life::{self, Life};
 use crate::display::{self, Entry};
 use crate::glide::{Device, Glide, Thing};
-use crate::menu::{Action, LOW_BATTERY, Menu, PAGE_SECONDS, SCREEN_OFF, Update, numbers, percent};
+use crate::history::{Clock, DAYS};
+use crate::menu::{Action, LOW_BATTERY, Menu, PAGE_SECONDS, SCREEN_OFF, TRAY_ICONS, Update, numbers, percent};
 use crate::model::{Kind, Level};
 use crate::paint::Icon;
 use crate::picture::{self, Picture};
-use crate::settings::{Change, Settings};
+use crate::settings::{Change, Settings, TrayIcon};
 use crate::updater::Report;
 use std::time::Duration;
 
@@ -25,15 +26,20 @@ const TEXT_END: f32 = LEFT + 278.0;
 const ROW: f32 = 56.0;
 const HIGH_ROW: f32 = 74.0;
 
+/// Where everything on the page of a device begins, and how wide it is.
+const PAGE_LEFT: f32 = LEFT + 13.0;
+const PAGE_WIDTH: f32 = INNER - 2.0 * 13.0;
+
 /// How long most things take to get to their new place.
 pub const QUICK: Duration = Duration::from_millis(200);
 const BAR_TIME: Duration = Duration::from_millis(450);
 
 /// The pages of the panel.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Screen {
     #[default]
     Devices,
+    Device(Device),
     Settings,
     /// For telling GitHub what is missing.
     Missing,
@@ -68,7 +74,7 @@ fn area(x: f32, y: f32, width: f32, height: f32) -> Area {
 pub type Color = u32;
 
 /// Lets less of a color be seen.
-fn faded(color: Color, part: f32) -> Color {
+pub fn faded(color: Color, part: f32) -> Color {
     let strength = (color >> 24) as f32 * part;
     (strength.round() as u32) << 24 | color & 0xff_ffff
 }
@@ -142,6 +148,8 @@ pub enum Font {
     Strong,
     Normal,
     Small,
+    /// For the level on the page of a device.
+    Big,
 }
 
 impl Font {
@@ -150,11 +158,12 @@ impl Font {
             Font::Title => 14.0,
             Font::Strong | Font::Normal => 13.0,
             Font::Small => 11.5,
+            Font::Big => 26.0,
         }
     }
 
     pub fn is_bold(self) -> bool {
-        matches!(self, Font::Title | Font::Strong)
+        matches!(self, Font::Title | Font::Strong | Font::Big)
     }
 }
 
@@ -174,6 +183,9 @@ pub enum Shape {
     /// Whole turns look the same as none.
     Icon { icon: Icon, area: Area, color: Color, turn: f32 },
     Picture { area: Area, picture: Box<Picture>, color: Color },
+    /// The points go from 0 at the left to 1 at the right, and from 0 at the bottom to 1 at the top. Nobody knows what
+    /// was between two lines.
+    Chart { area: Area, lines: Vec<Vec<(f32, f32)>>, color: Color },
     /// Runs along the full part of a battery, from 0 to 1.
     Light { area: Area, at: f32 },
     /// `low` makes it red.
@@ -247,6 +259,7 @@ pub fn view(
     let mut view = Builder { colors, glide, measure, y: GAP, shapes, buttons, lights };
     match screen {
         Screen::Devices => view.devices(menu, report),
+        Screen::Device(device) => view.page(device, menu, report),
         Screen::Settings => view.settings(&menu.settings, autostart),
         Screen::Missing => view.missing(menu.facts.as_deref()),
     }
@@ -320,7 +333,7 @@ impl Builder<'_> {
             let same = rows.iter().filter(|row| row.entry.name() == entry.name()).count();
             let device = (entry.name().to_string(), same);
             let hidden = menu.settings.hidden_devices.iter().any(|name| name == entry.name());
-            let hours = report.hours.get(entry.name()).map(|hours| battery_life::text(*hours));
+            let hours = report.life.get(entry.name()).and_then(|life| life.left).map(battery_life::text);
             let height = if !hidden && (entry.parts.is_some() || hours.is_some()) { HIGH_ROW } else { ROW };
             let shown = if hidden { 0.0 } else { 1.0 };
             rows.push(Row {
@@ -400,6 +413,8 @@ impl Builder<'_> {
     fn device(&mut self, row: Row, low_battery: u8) {
         let Row { entry, device, hidden, hours, height, shown } = row;
         let (y, colors) = (self.y, self.colors);
+        // Up to the eye, without the edge of the card.
+        self.button(area(LEFT + 1.0, y, 287.0, height), 7.0, Click::Open(Screen::Device(device.clone())));
         let icon = match entry.kind {
             Kind::Mouse => Icon::Mouse,
             Kind::Keyboard => Icon::Keyboard,
@@ -494,6 +509,142 @@ impl Builder<'_> {
         }
     }
 
+    /// The page of one device.
+    fn page(&mut self, device: Device, menu: &Menu, report: &Report) {
+        let (name, settings) = (device.0.clone(), &menu.settings);
+        self.back(&name);
+        let Some(entry) = report.all.iter().filter(|entry| entry.name() == name).nth(device.1) else {
+            return self.message("Not here right now", "Switch it on, or bring it closer.", 1);
+        };
+        let nothing = Life::default();
+        let life = report.life.get(&name).unwrap_or(&nothing);
+        self.level(entry, device, settings.low_battery_percent);
+        self.chart(life, entry.level, report.clock);
+        self.facts(life, entry.level, report.clock);
+
+        let is_hidden = settings.hidden_devices.contains(&name);
+        if settings.tray_icon != TrayIcon::Logo && !is_hidden {
+            self.card(&[55.0]);
+            let is_chosen = settings.tray_device.as_ref() == Some(&name);
+            let choose = Action::Change(Change::TrayDevice(name));
+            self.switch("Show in the tray icon", Some("Unless another battery is low"), is_chosen, choose);
+            self.y += GAP;
+        }
+    }
+
+    /// How full the battery is, or all three of them.
+    fn level(&mut self, entry: &Entry, device: Device, low_battery: u8) {
+        let colors = self.colors;
+        let number = |low| if low { colors.low } else { colors.text };
+        let height = if entry.parts.is_some() { 88.0 } else { 74.0 };
+        self.card(&[height]);
+        let y = self.y;
+        if let Some([left, right, case]) = entry.parts {
+            const WIDTH: f32 = (PAGE_WIDTH - 2.0 * 16.0) / 3.0;
+            let limits = [low_battery, low_battery, 0]; // as in `levels`
+            for (index, (name, level)) in [("Left", left), ("Right", right), ("Case", case)].into_iter().enumerate() {
+                let x = PAGE_LEFT + index as f32 * (WIDTH + 16.0);
+                let low = level.is_low(limits[index]);
+                let width = (self.measure)(&text(level), Font::Big);
+                self.text(&text(level), area(x, y + 10.0, WIDTH, 34.0), Font::Big, number(low), Align::Left);
+                if level.charging {
+                    self.icon(Icon::Bolt, area(x + width + 3.0, y + 20.0, 14.0, 14.0), colors.ok);
+                }
+                self.bar(area(x, y + 50.0, WIDTH, 6.0), level, low, Thing::Bar(device.clone(), index), 1.0);
+                self.text(name, area(x, y + 61.0, WIDTH, 18.0), Font::Small, colors.text2, Align::Left);
+            }
+        } else {
+            let (level, low) = (entry.level, entry.level.is_low(low_battery));
+            self.text(&text(level), area(PAGE_LEFT, y + 10.0, 120.0, 34.0), Font::Big, number(low), Align::Left);
+            let end = PAGE_LEFT + PAGE_WIDTH;
+            if level.percent.is_none() {
+                self.text_before(end, y + 17.0, "Asleep or switched off", Font::Normal, colors.text2);
+            } else if level.charging {
+                let start = self.text_before(end, y + 17.0, "Charging", Font::Normal, colors.text2);
+                self.icon(Icon::Bolt, area(start - 20.0, y + 20.0, 14.0, 14.0), colors.ok);
+            } else if low {
+                self.text_before(end, y + 17.0, "Low", Font::Normal, colors.low);
+            }
+            self.bar(area(PAGE_LEFT, y + 52.0, PAGE_WIDTH, 6.0), level, low, Thing::Bar(device, 0), 1.0);
+        }
+        self.y += height + 1.0 + GAP;
+    }
+
+    /// How full the battery was over the last days.
+    fn chart(&mut self, life: &Life, level: Level, clock: Clock) {
+        const HEIGHT: f32 = 96.0;
+        const DAY: f32 = 38.0;
+        let colors = self.colors;
+        let days = DAYS as f32;
+        let found = life.history.lines(clock);
+        // Without this a new chart looks as if something is broken.
+        let is_new = found.iter().flatten().all(|(at, _)| *at >= days - 1.0);
+        let top = if is_new { 60.0 } else { 42.0 };
+        let height = top + HEIGHT + 34.0;
+        self.card(&[height]);
+        let y = self.y;
+        self.text("Last 7 days", area(PAGE_LEFT, y + 12.0, PAGE_WIDTH, 18.0), Font::Strong, colors.text, Align::Left);
+        if is_new {
+            let help = "Starts today and fills up while the app runs";
+            self.text(help, area(PAGE_LEFT, y + 31.0, PAGE_WIDTH, 16.0), Font::Small, colors.text2, Align::Left);
+        }
+
+        let place = area(PAGE_LEFT, y + top, DAY * days, HEIGHT);
+        for (part, name) in [(0.0, "100%"), (0.5, "50%"), (1.0, "0%")] {
+            let at = place.y + place.height * part;
+            self.shapes.push(Shape::Line { x: place.x, y: at, width: place.width, color: colors.line });
+            let end = PAGE_LEFT + PAGE_WIDTH;
+            let start = place.x + place.width + 4.0;
+            self.text(name, area(start, at - 8.0, end - start, 16.0), Font::Small, colors.text2, Align::Right);
+        }
+        for (index, name) in clock.days().into_iter().enumerate() {
+            let day = area(place.x + DAY * index as f32, place.y + HEIGHT + 7.0, DAY, 16.0);
+            self.text(name, day, Font::Small, colors.text2, Align::Center);
+        }
+
+        let part = |(at, percent): &(f32, u8)| (at / days, f32::from(*percent) / 100.0);
+        let lines: Vec<Vec<(f32, f32)>> = found.iter().map(|line| line.iter().map(part).collect()).collect();
+        let last = lines.last().and_then(|line| line.last()).copied();
+        self.shapes.push(Shape::Chart { area: place, lines, color: colors.ok });
+        if let Some((x, up)) = last.filter(|_| level.percent.is_some()) {
+            let (x, y) = (place.x + x * place.width, place.y + (1.0 - up) * place.height);
+            self.fill(area(x - 6.0, y - 6.0, 12.0, 12.0), 6.0, colors.card); // keeps it apart from the line
+            self.fill(area(x - 4.0, y - 4.0, 8.0, 8.0), 4.0, colors.ok);
+        }
+        self.y += height + 1.0 + GAP;
+    }
+
+    fn facts(&mut self, life: &Life, level: Level, clock: Clock) {
+        const FULL: &str = "A full charge lasts";
+        let charged = match life.charged {
+            _ if level.charging => "Charging now".into(),
+            Some(time) => clock.ago(time),
+            None => "Not seen yet".into(),
+        };
+        let mut rows: Vec<(&str, String, Option<&str>)> = Vec::new();
+        rows.extend(life.left.map(|hours| ("Time left", battery_life::rounded(hours), None)));
+        rows.push(match life.full {
+            Some(hours) => (FULL, battery_life::rounded(hours), Some("Only counts while your PC is on")),
+            None => (FULL, "Not known yet".into(), Some("The app learns this while you use it")),
+        });
+        rows.push(("Last charged", charged, None));
+
+        let heights: Vec<f32> = rows.iter().map(|(_, _, help)| if help.is_some() { 55.0 } else { 40.0 }).collect();
+        self.card(&heights);
+        let colors = self.colors;
+        for ((title, value, help), height) in rows.into_iter().zip(heights) {
+            let y = self.y;
+            let start = self.text_before(PAGE_LEFT + PAGE_WIDTH, y + 10.0, &value, Font::Normal, colors.text);
+            let place = area(PAGE_LEFT, y + 11.0, start - 8.0 - PAGE_LEFT, 18.0);
+            self.text(title, place, Font::Strong, colors.text, Align::Left);
+            if let Some(help) = help {
+                self.text(help, area(PAGE_LEFT, y + 30.0, PAGE_WIDTH, 16.0), Font::Small, colors.text2, Align::Left);
+            }
+            self.y += height + 1.0;
+        }
+        self.y += GAP;
+    }
+
     /// The top of the pages that the first one leads to.
     fn back(&mut self, title: &str) {
         self.icon_button(Icon::Back, LEFT, self.y, self.colors.text, Click::Open(Screen::Devices));
@@ -547,7 +698,7 @@ impl Builder<'_> {
         let colors = self.colors;
         self.back("Settings");
 
-        self.card(&[105.0; 3]);
+        self.card(&[105.0; 4]);
         self.choices(
             ("Switch devices every", "If you have more than two"),
             numbers(PAGE_SECONDS, settings.page_seconds),
@@ -569,6 +720,14 @@ impl Builder<'_> {
             |minutes| if minutes == 0 { "Never".into() } else { format!("{minutes} min") },
             Change::ScreenOff,
         );
+        let in_tray = settings.tray_device.as_ref().filter(|name| !settings.hidden_devices.contains(name));
+        let shows = match (settings.tray_icon, in_tray) {
+            (TrayIcon::Logo, _) => "Turns red when a battery is low".into(),
+            (_, Some(name)) => format!("Shows {name}, unless another battery is low"),
+            (_, None) => "Shows the battery that is the emptiest".into(),
+        };
+        let icons = TRAY_ICONS.to_vec();
+        self.choices(("Tray icon", &shows), icons, settings.tray_icon, |icon| format!("{icon:?}"), Change::TrayIcon);
         self.y += GAP;
 
         self.card(&[40.0, 40.0, 55.0]);

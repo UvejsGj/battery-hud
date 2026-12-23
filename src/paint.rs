@@ -1,6 +1,6 @@
 //! Draws the shapes of the panel with smooth edges. `flyout` lets Windows draw the texts and the logo.
 
-use crate::panel::{Area, Color, Shape};
+use crate::panel::{Area, Color, Shape, faded};
 use crate::picture;
 
 /// Line drawings, except for the bolt, which is filled.
@@ -184,6 +184,7 @@ impl<'a> Canvas<'a> {
             }
             Shape::Icon { icon, area, color, turn } => self.icon(*icon, area, *color, *turn),
             Shape::Picture { area, picture, color } => self.picture(area, picture, *color),
+            Shape::Chart { area, lines, color } => self.chart(area, lines, *color),
             Shape::Light { area, at } => self.light(self.pixels_of(area), *at),
             Shape::Logo { .. } | Shape::Text { .. } => {}
         }
@@ -251,25 +252,10 @@ impl<'a> Canvas<'a> {
         };
         let pieces: Vec<_> = pieces(icon.path()).into_iter().map(|(from, to)| (place(from), place(to))).collect();
 
-        // How far each pixel is from the nearest piece. Each piece only looks at the pixels that it can color.
         let area = self.pixels_of(area);
-        let width = (area.right - area.left).max(0);
-        let mut nearest = vec![f32::INFINITY; (width * (area.bottom - area.top).max(0)) as usize];
-        let index = |x: i32, y: i32| ((y - area.top) * width + x - area.left) as usize;
-        let reach = STROKE * scale / 2.0 + 1.0;
-        for &(from, to) in &pieces {
-            let first = |a: f32, b: f32| (a.min(b) - reach).floor() as i32;
-            let end = |a: f32, b: f32| (a.max(b) + reach).ceil() as i32;
-            for y in first(from.1, to.1).max(area.top)..end(from.1, to.1).min(area.bottom) {
-                for x in first(from.0, to.0).max(area.left)..end(from.0, to.0).min(area.right) {
-                    let distance = distance((x as f32 + 0.5, y as f32 + 0.5), (from, to));
-                    let nearest = &mut nearest[index(x, y)];
-                    *nearest = nearest.min(distance);
-                }
-            }
-        }
+        let nearest = nearest(area, &pieces, STROKE * scale / 2.0 + 1.0);
         self.mix(area, color, |x, y| {
-            let (at, distance) = ((x as f32 + 0.5, y as f32 + 0.5), nearest[index(x, y)]);
+            let (at, distance) = ((x as f32 + 0.5, y as f32 + 0.5), nearest(x, y));
             let inside = match icon {
                 Icon::Bolt if is_inside(at, &pieces) => distance,
                 Icon::Bolt => -distance,
@@ -277,6 +263,41 @@ impl<'a> Canvas<'a> {
             };
             (inside + 0.5).clamp(0.0, 1.0)
         });
+    }
+
+    fn chart(&mut self, area: &Area, lines: &[Vec<(f32, f32)>], color: Color) {
+        /// In dots.
+        const THICK: f32 = 2.0;
+        let scale = self.scale;
+        let place = |&(x, up): &Point| ((area.x + x * area.width) * scale, (area.y + (1.0 - up) * area.height) * scale);
+        let lines: Vec<Vec<Point>> = lines.iter().map(|line| line.iter().map(place).collect()).collect();
+
+        let bottom = self.pixels_of(area).bottom;
+        for line in &lines {
+            let [first, .., last] = line[..] else { continue };
+            let (left, right) = (first.0.floor() as i32, last.0.ceil() as i32);
+            let columns: Vec<(f32, f32)> = (left..right).map(|x| below(line, x as f32)).collect();
+            self.mix(Pixels { left, right, top: (area.y * scale) as i32, bottom }, faded(color, 0.16), |x, y| {
+                let (up, part) = columns[(x - left) as usize];
+                (y as f32 + 1.0 - up).clamp(0.0, 1.0) * part
+            });
+        }
+
+        let ends = |line: &[Point]| line.first().copied().zip(line.last().copied());
+        let gaps = lines.windows(2).filter_map(|pair| Some((ends(&pair[0])?.1, ends(&pair[1])?.0))).collect();
+        let known = lines.iter().flat_map(|line| line.windows(2).map(|pair| (pair[0], pair[1]))).collect();
+        let (half, more) = (THICK * scale / 2.0, THICK);
+        let around = self.pixels_of(&Area {
+            x: area.x - more,
+            y: area.y - more,
+            width: area.width + 2.0 * more,
+            height: area.height + 2.0 * more,
+        });
+        let pieces: [(Vec<(Point, Point)>, f32); 2] = [(gaps, 0.35), (known, 1.0)];
+        for (pieces, part) in pieces {
+            let nearest = nearest(around, &pieces, half + 1.0);
+            self.mix(around, faded(color, part), |x, y| (half - nearest(x, y) + 0.5).clamp(0.0, 1.0));
+        }
     }
 
     /// Brightest in its middle. It starts and ends just outside of the area.
@@ -348,6 +369,37 @@ impl<'a> Canvas<'a> {
             }
         }
     }
+}
+
+/// Tells for each pixel in `area` how far it is from the nearest piece. Each piece only looks as far as `reach`.
+fn nearest(area: Pixels, pieces: &[(Point, Point)], reach: f32) -> impl Fn(i32, i32) -> f32 {
+    let width = (area.right - area.left).max(0);
+    let mut nearest = vec![f32::INFINITY; (width * (area.bottom - area.top).max(0)) as usize];
+    let index = move |x: i32, y: i32| ((y - area.top) * width + x - area.left) as usize;
+    for &(from, to) in pieces {
+        let first = |a: f32, b: f32| (a.min(b) - reach).floor() as i32;
+        let end = |a: f32, b: f32| (a.max(b) + reach).ceil() as i32;
+        for y in first(from.1, to.1).max(area.top)..end(from.1, to.1).min(area.bottom) {
+            for x in first(from.0, to.0).max(area.left)..end(from.0, to.0).min(area.right) {
+                let distance = distance((x as f32 + 0.5, y as f32 + 0.5), (from, to));
+                let nearest = &mut nearest[index(x, y)];
+                *nearest = nearest.min(distance);
+            }
+        }
+    }
+    move |x, y| nearest[index(x, y)]
+}
+
+/// How high a line is above the middle of the column of pixels that begins at `x`, and how much of this column is
+/// between the ends of the line. The line goes from left to right.
+fn below(line: &[Point], x: f32) -> (f32, f32) {
+    let (first, last) = (line[0], line[line.len() - 1]);
+    let part = (last.0.min(x + 1.0) - first.0.max(x)).clamp(0.0, 1.0);
+    let middle = (x + 0.5).clamp(first.0, last.0);
+    let next = line.partition_point(|point| point.0 < middle).clamp(1, line.len() - 1);
+    let (from, to) = (line[next - 1], line[next]);
+    let way = if to.0 > from.0 { ((middle - from.0) / (to.0 - from.0)).clamp(0.0, 1.0) } else { 1.0 };
+    (from.1 + (to.1 - from.1) * way, part)
 }
 
 /// What a pixel becomes when `part` of it gets this color.

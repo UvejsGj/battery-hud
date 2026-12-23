@@ -1,4 +1,4 @@
-use battery_hud::settings::{Change, Settings, change};
+use battery_hud::settings::{Change, Settings, TrayIcon, change};
 use std::fs;
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::PathBuf;
@@ -86,6 +86,10 @@ fn choices_are_saved_and_leave_the_rest_alone() {
     change(&file.0, &Change::ScreenOff(15)).unwrap();
     expected.screen_off_minutes = 15;
     assert_eq!(file.read(), expected);
+
+    change(&file.0, &Change::TrayIcon(TrayIcon::Number)).unwrap();
+    expected.tray_icon = TrayIcon::Number;
+    assert_eq!(file.read(), expected);
 }
 
 #[test]
@@ -96,6 +100,11 @@ fn switches_can_be_turned_off_and_on_again() {
     assert_eq!(hide("AirPods"), ["G502 X PLUS", "AirPods"]);
     assert_eq!(hide("G502 X PLUS"), ["AirPods"]);
     assert_eq!(file.read().hidden_devices, ["AirPods"]);
+
+    let tray = |name: &str| change(&file.0, &Change::TrayDevice(name.into())).unwrap().tray_device;
+    assert_eq!(tray("AirPods").as_deref(), Some("AirPods"));
+    assert_eq!(tray("G502 X PLUS").as_deref(), Some("G502 X PLUS"), "only one at a time");
+    assert_eq!(tray("G502 X PLUS"), None);
 
     let updates = || change(&file.0, &Change::CheckForUpdates).unwrap().check_for_updates;
     assert_eq!([updates(), updates()], [false, true]);

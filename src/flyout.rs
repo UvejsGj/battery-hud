@@ -424,7 +424,7 @@ impl Panel {
         let Panel { content, look, glide, .. } = self;
         glide.set_time(now);
         let measure = |text: &str, font| look.measure(text, font);
-        let view = (content.view)(self.owner, self.screen, look.colors, glide, &measure);
+        let view = (content.view)(self.owner, self.screen.clone(), look.colors, glide, &measure);
         if view != self.view {
             (self.view, self.picture) = (view, None);
         }
@@ -512,12 +512,12 @@ pub struct Look {
     scale: f32,
     pub colors: &'static Colors,
     /// In the order of `Font`.
-    fonts: [HFONT; 4],
+    fonts: [HFONT; 5],
 }
 
 impl Look {
     pub fn new(scale: f32, dark: bool) -> Self {
-        let fonts = [Font::Title, Font::Strong, Font::Normal, Font::Small].map(|font| create(font, scale));
+        let fonts = [Font::Title, Font::Strong, Font::Normal, Font::Small, Font::Big].map(|font| create(font, scale));
         Self { scale, colors: if dark { &Colors::DARK } else { &Colors::LIGHT }, fonts }
     }
 
@@ -678,7 +678,7 @@ impl Drop for Look {
     }
 }
 
-fn create(font: Font, scale: f32) -> HFONT {
+pub fn create(font: Font, scale: f32) -> HFONT {
     // Windows 10 has only the second one.
     let (faces, weight) = if font.is_bold() {
         (["Segoe UI Variable Text Semibold", "Segoe UI Semibold"], FW_SEMIBOLD)
@@ -747,6 +747,22 @@ impl Drawing {
             SetBkMode(dc, TRANSPARENT);
             Self { width: width as usize, height: height as usize, dc, bitmap, pixels: pixels as *mut u32 }
         }
+    }
+
+    /// White letters on black, with some room around them. `height` is the one of the font in pixels.
+    pub fn text(text: &str, font: HFONT, height: i32) -> Self {
+        let mut drawing = Self::new(height * (text.len() as i32 + 1), height * 2);
+        drawing.pixels_mut().fill(0);
+        let mut place = RECT { right: drawing.width as i32, bottom: drawing.height as i32, ..Default::default() };
+        let mut text: Vec<u16> = text.encode_utf16().collect();
+        unsafe {
+            let before = SelectObject(drawing.dc, font.into());
+            SetTextColor(drawing.dc, COLORREF(0xff_ffff));
+            DrawTextW(drawing.dc, &mut text, &mut place, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+            let _ = GdiFlush(); // before anyone looks at the pixels
+            SelectObject(drawing.dc, before); // so that the font can be deleted
+        }
+        drawing
     }
 
     /// Line by line, with blue in the lowest byte. The highest one means nothing.

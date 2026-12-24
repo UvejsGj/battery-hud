@@ -4,7 +4,7 @@ use crate::hidpp::{LONG_REPORT, SHORT_REPORT};
 use crate::keyboard::{self, Format};
 use crate::logitech::{self, OnReport, Transport};
 use crate::motion::BLUETOOTH;
-use crate::{razer, steelseries};
+use crate::{bluetooth, razer, sony, steelseries};
 use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -14,9 +14,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows::Win32::Devices::HumanInterfaceDevice::*;
+use windows::Win32::Devices::Properties::{DEVPKEY_Device_LastArrivalDate, DEVPROP_TYPE_FILETIME};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::IO::CancelIoEx;
 use windows::core::PCWSTR;
@@ -81,6 +82,14 @@ pub fn open_features(maker: u16, length: usize) -> Vec<Box<dyn razer::Port>> {
         .collect()
 }
 
+/// The connected ones of these products, to listen to them.
+pub fn controllers(maker: u16, products: &[u16]) -> Vec<Box<dyn sony::Controller>> {
+    devices(maker)
+        .filter(|device| products.contains(&device.product))
+        .map(|device| Box::new(HidController(device)) as Box<dyn sony::Controller>)
+        .collect()
+}
+
 /// A model that is connected, as someone needs to know it who wants to read its battery.
 #[derive(Clone, Debug)]
 pub struct Product {
@@ -127,8 +136,12 @@ fn name(file: &File) -> Option<String> {
     let handle = HANDLE(file.as_raw_handle());
     let size = size_of_val(&name) as u32;
     let found = unsafe { HidD_GetProductString(handle, name.as_mut_ptr().cast::<c_void>(), size) != 0 };
-    let length = name.iter().position(|c| *c == 0).unwrap_or(name.len());
-    found.then(|| String::from_utf16_lossy(&name[..length]))
+    found.then(|| until_zero(&name))
+}
+
+fn until_zero(text: &[u16]) -> String {
+    let length = text.iter().position(|c| *c == 0).unwrap_or(text.len());
+    String::from_utf16_lossy(&text[..length])
 }
 
 struct FeaturePort {
@@ -155,6 +168,60 @@ impl razer::Port for FeaturePort {
     }
 }
 
+struct HidController(Device);
+
+impl HidController {
+    fn open(&self) -> Option<File> {
+        // Without the right to write, so that nothing can go wrong in a game.
+        OpenOptions::new().read(true).share_mode(SHARE_READ_WRITE).open(&self.0.path).ok()
+    }
+}
+
+impl sony::Controller for HidController {
+    fn product(&self) -> u16 {
+        self.0.product
+    }
+
+    fn bluetooth(&self) -> bool {
+        self.0.path.to_ascii_lowercase().contains(OLDER_BLUETOOTH)
+    }
+
+    fn hear(&self, is_wanted: &dyn Fn(&[u8]) -> bool, timeout: Duration) -> Option<Vec<u8>> {
+        let (sender, reports) = channel();
+        let mut reader = Reader::start(Arc::new(self.open()?), self.0.input, sender, Listener::default());
+        let report = wait_for(&reports, is_wanted, timeout);
+        reader.stop();
+        report
+    }
+
+    fn address(&self) -> Option<u64> {
+        let file = self.open()?;
+        let handle = HANDLE(file.as_raw_handle());
+        if self.bluetooth() {
+            let mut text = [0u16; 127];
+            let size = size_of_val(&text) as u32;
+            let found = unsafe { HidD_GetSerialNumberString(handle, text.as_mut_ptr().cast::<c_void>(), size) != 0 };
+            return u64::from_str_radix(&until_zero(&text), 16).ok().filter(|_| found);
+        }
+        const ADDRESS: u8 = 0x12;
+        let mut report = vec![0u8; self.0.feature.max(7)];
+        report[0] = ADDRESS;
+        let size = report.len() as u32;
+        let found = unsafe { HidD_GetFeature(handle, report.as_mut_ptr().cast::<c_void>(), size) != 0 };
+        found.then(|| report[1..7].iter().rev().fold(0, |address, byte| address << 8 | u64::from(*byte)))
+    }
+
+    fn connected_for(&self) -> Option<Duration> {
+        /// From the year 1601, where Windows starts to count, to 1970.
+        const TO_1970: Duration = Duration::from_secs(11_644_473_600);
+        // `\\?\hid#vid_054c&pid_09cc&mi_03#7&f693eef&0&0000#{...}` is `HID\VID_054C&PID_09CC&MI_03\7&F693EEF&0&0000`.
+        let id = self.0.path.strip_prefix(r"\\?\")?.rsplit_once('#')?.0.replace('#', r"\");
+        let bytes = bluetooth::property(&id, &DEVPKEY_Device_LastArrivalDate, DEVPROP_TYPE_FILETIME)?;
+        let connected = Duration::from_nanos(u64::from_le_bytes(bytes.try_into().ok()?).checked_mul(100)?);
+        (SystemTime::now().duration_since(UNIX_EPOCH).ok()? + TO_1970).checked_sub(connected)
+    }
+}
+
 /// Opens the screen of a connected SteelSeries keyboard that `keyboard` can draw on.
 pub fn open_screen() -> Option<(File, &'static Format)> {
     devices(steelseries::MAKER).find_map(|device| {
@@ -176,8 +243,11 @@ impl HidTransport {
         outputs.extend(short.and_then(|short| Some((short.output, short.open().ok()?))));
         let (sender, reports) = channel();
         let listener = Listener::default();
-        let mut readers = vec![Reader::start(main, sender.clone(), listener.clone())?];
-        readers.extend(short.and_then(|short| Reader::start(short, sender, listener.clone())));
+        let start = |device: &Device, sender| {
+            Some(Reader::start(Arc::new(device.open().ok()?), device.input, sender, listener.clone()))
+        };
+        let mut readers = vec![start(main, sender.clone())?];
+        readers.extend(short.and_then(|short| start(short, sender)));
         Some(Box::new(Self { product: main.product, outputs, reports, readers, listener }))
     }
 }
@@ -197,18 +267,22 @@ impl Transport for HidTransport {
         whole.resize(*length, 0);
         (&*output).write_all(&whole).ok()?;
 
-        let deadline = Instant::now() + timeout;
-        loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            let report = self.reports.recv_timeout(left).ok()?;
-            if is_reply(&report) {
-                return Some(report);
-            }
-        }
+        wait_for(&self.reports, is_reply, timeout)
     }
 
     fn listen(&self, on_report: OnReport) {
         *self.listener.lock().unwrap() = Some(on_report);
+    }
+}
+
+fn wait_for(reports: &Receiver<Vec<u8>>, is_wanted: &dyn Fn(&[u8]) -> bool, timeout: Duration) -> Option<Vec<u8>> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let report = reports.recv_timeout(left).ok()?;
+        if is_wanted(&report) {
+            return Some(report);
+        }
     }
 }
 
@@ -226,10 +300,10 @@ struct Reader {
 }
 
 impl Reader {
-    fn start(device: &Device, reports: Sender<Vec<u8>>, listener: Listener) -> Option<Self> {
-        let file = Arc::new(device.open().ok()?);
+    /// `length` is how long the longest report is.
+    fn start(file: Arc<File>, length: usize, reports: Sender<Vec<u8>>, listener: Listener) -> Self {
         let stopping = Arc::new(AtomicBool::new(false));
-        let (input, stop, mut buffer) = (file.clone(), stopping.clone(), vec![0; device.input]);
+        let (input, stop, mut buffer) = (file.clone(), stopping.clone(), vec![0; length]);
         let thread = std::thread::spawn(move || {
             while !stop.load(Ordering::Relaxed) {
                 let Ok(length) = (&*input).read(&mut buffer) else { return };
@@ -239,7 +313,7 @@ impl Reader {
                 let _ = reports.send(buffer[..length].to_vec());
             }
         });
-        Some(Self { file, stopping, thread })
+        Self { file, stopping, thread }
     }
 
     fn stop(&mut self) {

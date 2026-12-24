@@ -84,8 +84,10 @@ fn a_long_list_ends_early_but_known_makers_come_first() {
     let mut products: Vec<Product> =
         (0..100).map(|n| product(0x1B1C, n, "A keyboard & mouse with a long name", &["1 ffc0 64/64/0"])).collect();
     products.push(product(0x1038, 0x1866, "Aerox 9 Wireless", &["3 ffc0 64/64/0"]));
+    products.push(product(0x054C, 0x0CE6, "Wireless Controller", &["3 1 64/48/64"]));
     let facts = facts(&Report::default(), "26300", &products);
     assert_eq!(facts[3], "1038:1866 Aerox 9 Wireless (3 ffc0 64/64/0)");
+    assert_eq!(facts[4], "054c:0ce6 Wireless Controller (3 1 64/48/64)");
     assert!(facts.len() > 8, "{facts:?}");
     assert_eq!(facts.last().unwrap(), "and more");
     let length = address(&facts).len();

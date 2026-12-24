@@ -419,6 +419,7 @@ impl Builder<'_> {
             Kind::Mouse => Icon::Mouse,
             Kind::Keyboard => Icon::Keyboard,
             Kind::Headset => Icon::Headset,
+            Kind::Controller => Icon::Controller,
             Kind::Earbuds => Icon::Earbuds,
         };
         let color = between(colors.text2, colors.text, shown);

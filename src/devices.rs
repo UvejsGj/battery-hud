@@ -3,7 +3,7 @@
 use crate::logitech::LogitechReader;
 use crate::mice::{Listed, Mice, Source};
 use crate::model::{DeviceId, Kind, Other};
-use crate::{bluetooth, hid, others, razer, steelseries};
+use crate::{bluetooth, hid, others, razer, sony, steelseries};
 
 /// The mice. `on_change` is called, from another thread, when one reports that its battery changed.
 pub fn mice(on_change: impl Fn() + Send + Sync + 'static) -> Mice {
@@ -18,13 +18,14 @@ pub fn mice(on_change: impl Fn() + Send + Sync + 'static) -> Mice {
     ])
 }
 
-/// Reads the keyboards and headsets that are awake, in this order.
+/// Reads the keyboards, headsets and controllers that are awake, in this order.
 pub fn others(on_change: impl Fn() + Send + Sync + 'static) -> impl FnMut() -> Vec<Other> + Send {
     let mut logitech = LogitechReader::new(Kind::Keyboard, hid::open_all, on_change);
     let mut razer = razer::Reader::connected(Kind::Keyboard);
     move || {
         let mut found = razer.find();
         found.extend(steelseries::headsets(&steelseries::open));
+        found.extend(sony::find(&sony::open));
         found.extend(bluetooth::connected().into_iter().filter(|device| device.kind != Kind::Mouse));
         found.sort_by_key(|device| device.kind);
 

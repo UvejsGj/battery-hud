@@ -30,6 +30,7 @@ pub mod picture;
 pub mod razer;
 pub mod self_update;
 pub mod settings;
+pub mod sony;
 pub mod startup;
 pub mod steelseries;
 pub mod tray;

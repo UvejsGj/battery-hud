@@ -287,18 +287,19 @@ fn icons_tell_what_a_device_is_and_whether_it_is_hidden() {
         mouse(),
         device(Kind::Keyboard, "G915 TKL", level(60)),
         device(Kind::Headset, "HEADSET", level(50)),
+        device(Kind::Controller, "DUALSHOCK 4", charging(65)),
         pods(level(70), level(80), level(90)),
     ];
     let icons = |hidden: &[&str]| -> Vec<Icon> {
         let icon = |shape: &Shape| match shape {
-            Shape::Icon { icon, .. } => Some(*icon),
+            Shape::Icon { icon, .. } => Some(*icon).filter(|icon| *icon != Icon::Bolt),
             _ => None,
         };
         devices(&all, hidden).shapes.iter().filter_map(icon).skip(2).collect() // without those at the top
     };
     use Icon::*;
-    assert_eq!(icons(&[]), [Mouse, Eye, Keyboard, Eye, Headset, Eye, Earbuds, Eye]);
-    assert_eq!(icons(&["G915 TKL"]), [Mouse, Eye, Keyboard, EyeOff, Headset, Eye, Earbuds, Eye]);
+    assert_eq!(icons(&[]), [Mouse, Eye, Keyboard, Eye, Headset, Eye, Controller, Eye, Earbuds, Eye]);
+    assert_eq!(icons(&["G915 TKL"]), [Mouse, Eye, Keyboard, EyeOff, Headset, Eye, Controller, Eye, Earbuds, Eye]);
 }
 
 #[test]

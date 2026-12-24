@@ -97,12 +97,19 @@ fn tooltip_shows_all_devices_and_whether_the_screen_is_reached() {
 fn entries_know_what_they_are() {
     let at = Instant::now();
     let pods = PodsStatus { left: level(70), right: level(80), case: level(100), at };
-    let others = [other(Kind::Keyboard, 60, None), other(Kind::Headset, 45, None)];
+    let others = [other(Kind::Keyboard, 60, None), other(Kind::Headset, 45, None), other(Kind::Controller, 65, None)];
     let entries = display::entries(Some(&device(level(82), None)), &others, Some(&pods), at, STALE);
     let kinds: Vec<_> = entries.iter().map(|entry| (entry.kind, entry.name())).collect();
-    let expected = [(Kind::Mouse, "MOUSE"), (Kind::Keyboard, "KEYBOARD"), (Kind::Headset, "HEADSET"), (Kind::Earbuds, "AirPods")];
+    let expected = [
+        (Kind::Mouse, "MOUSE"),
+        (Kind::Keyboard, "KEYBOARD"),
+        (Kind::Headset, "HEADSET"),
+        (Kind::Controller, "CONTROLLER"),
+        (Kind::Earbuds, "AirPods"),
+    ];
     assert_eq!(kinds, expected);
-    assert_eq!(entries[3].parts, Some([level(70), level(80), level(100)]));
+    assert!(kinds.is_sorted_by_key(|(kind, _)| *kind), "this is also the order of the kinds");
+    assert_eq!(entries[4].parts, Some([level(70), level(80), level(100)]));
 }
 
 /// The names are what the menu lists.

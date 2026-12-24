@@ -4,7 +4,7 @@
 use crate::hid::Product;
 use crate::model::Level;
 use crate::updater::Report;
-use crate::{logitech, razer, steelseries};
+use crate::{logitech, razer, sony, steelseries};
 use std::ffi::c_void;
 use std::fmt::Write;
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
@@ -32,8 +32,9 @@ pub fn facts(report: &Report, windows_build: &str, products: &[Product]) -> Vec<
         facts.push("No USB devices".into());
     }
 
+    let known = [logitech::MAKER, steelseries::MAKER, razer::MAKER, sony::MAKER];
     let mut products: Vec<&Product> = products.iter().collect();
-    products.sort_by_key(|product| ![logitech::MAKER, steelseries::MAKER, razer::MAKER].contains(&product.maker));
+    products.sort_by_key(|product| !known.contains(&product.maker));
     for product in products {
         facts.push(describe(product));
         facts.push("and more".into());

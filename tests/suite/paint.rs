@@ -78,6 +78,7 @@ fn every_icon_can_be_drawn_and_looks_different() {
         Icon::Mouse,
         Icon::Keyboard,
         Icon::Headset,
+        Icon::Controller,
         Icon::Earbuds,
         Icon::Refresh,
         Icon::Settings,

@@ -24,6 +24,7 @@ mod picture;
 mod razer;
 mod self_update;
 mod settings;
+mod sony;
 mod startup;
 mod steelseries;
 mod tray_icon;

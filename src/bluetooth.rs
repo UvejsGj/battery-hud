@@ -106,7 +106,8 @@ fn read_node(id: String) -> Node {
     }
 }
 
-fn property(id: &str, key: &DEVPROPKEY, expected: DEVPROPTYPE) -> Option<Vec<u8>> {
+/// What Windows knows about a device.
+pub fn property(id: &str, key: &DEVPROPKEY, expected: DEVPROPTYPE) -> Option<Vec<u8>> {
     let mut node = 0;
     let mut kind = DEVPROPTYPE::default();
     let mut buffer = [0; 512];

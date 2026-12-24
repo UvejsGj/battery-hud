@@ -46,7 +46,7 @@ can stay and open `battery-hud.exe`.
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/others-dark.png">
-  <img src="assets/readme/others-light.png" alt="Keyboards and headsets. Not tested: SteelSeries wireless headsets Arctis 1, 7, 7+, 7P, 7X and 9, Arctis Nova 3P, 3X, 5, 7 and Pro, and GameBuds. AirPods, left and right may be swapped. Logitech and Razer wireless keyboards. Bluetooth keyboards and headsets of any brand, only if Windows shows their battery in its Bluetooth settings. Not supported: SteelSeries wireless keyboards, because how they report their battery is not publicly known. Other brands, such as Corsair, HyperX or Glorious, only work over Bluetooth, not with their USB receiver.">
+  <img src="assets/readme/others-light.png" alt="Keyboards, headsets and controllers. Works, tested on the real one: PS4 controller on its cable, which shows up as DUALSHOCK 4. Not tested: SteelSeries wireless headsets Arctis 1, 7, 7+, 7P, 7X and 9, Arctis Nova 3P, 3X, 5, 7 and Pro, and GameBuds. AirPods, left and right may be swapped. Logitech and Razer wireless keyboards. Bluetooth keyboards and headsets of any brand, only if Windows shows their battery in its Bluetooth settings. PS4 controller over Bluetooth, only after a program such as Steam has used it. Not supported: SteelSeries wireless keyboards, because how they report their battery is not publicly known. Other brands, such as Corsair, HyperX or Glorious, only work over Bluetooth, not with their USB receiver.">
 </picture></p>
 
 <p><picture>
@@ -144,6 +144,10 @@ Good to know:
 - If you have several mice, the one you are using is shown. Two mice on receivers of the same model cannot be
   told apart.
 - AirPods and other Bluetooth devices only show up while Bluetooth is on. Not every device tells when it is charging.
+- A PS4 controller only knows its battery in steps of 10%, and the app shows the middle: 65% is anything from 60 to 69%.
+  It guesses a little higher while it's on the cable, so it can also show another step after you plug it in again.
+  Over Bluetooth it does not tell its battery until a program such as Steam asks for it. The app does not ask, because
+  some games cannot read the controller after that, until you switch it off and on again.
 - `--` means that the battery is unknown.
 - The keyboard screen turns off after 5 minutes without mouse or keyboard, and while the PC is locked, because dots that
   are always on wear out. A controller does not count as using the PC.
@@ -197,14 +201,16 @@ SteelSeries GG was worked out by the [apex-tux](https://github.com/not-jan/apex-
 How the other devices report their battery was worked out by [rivalcfg](https://github.com/flozz/rivalcfg)
 (SteelSeries mice), [HeadsetControl](https://github.com/Sapd/HeadsetControl) (SteelSeries headsets),
 [OpenRazer](https://github.com/openrazer/openrazer) (Razer), [Solaar](https://github.com/pwr-Solaar/Solaar)
-(Logitech) and [BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) (several of these). This
-app uses what they found out, not their code.
+(Logitech) and [BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) (several of these). For the PS4
+controller, it can be seen in Sony's own
+[driver for Linux](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-playstation.c). This app uses what they
+found out, not their code.
 
 The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) by Jordan Russell and Martijn Laan.
 
 MIT license, see [LICENSE.txt](LICENSE.txt). Included libraries are listed in [THIRD-PARTY.txt](THIRD-PARTY.txt).
 
-Battery HUD is an independent project. It is not made, endorsed or supported by SteelSeries, Logitech, Razer or Apple.
-Their names are trademarks of their owners and are only used to say what the app works with.
+Battery HUD is an independent project. It is not made, endorsed or supported by SteelSeries, Logitech, Razer, Apple or
+Sony. Their names are trademarks of their owners and are only used to say what the app works with.
 
 </details>

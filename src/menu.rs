@@ -71,6 +71,11 @@ impl Menu {
                 settings.notify_when_full,
                 Action::Change(Change::NotifyWhenFull),
             ),
+            choice(
+                "PS4 battery over Bluetooth",
+                settings.controller_battery_over_bluetooth,
+                Action::Change(Change::ControllerBattery),
+            ),
             Item::Group {
                 text: "Turn the keyboard screen off".into(),
                 items: choices(SCREEN_OFF, settings.screen_off_minutes, after, Change::ScreenOff),

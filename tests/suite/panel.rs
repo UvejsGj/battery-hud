@@ -597,6 +597,8 @@ fn settings_have_all_choices() {
         "Shows the battery that is the emptiest",
         "Logo|Battery|Number",
         "Tell when a battery is full",
+        "PS4 battery over Bluetooth",
+        "Some old games won't see the controller",
         "Start with Windows",
         "Look for updates",
         "Asks GitHub once a day",
@@ -617,6 +619,7 @@ fn settings_have_all_choices() {
         change(Change::TrayIcon(TrayIcon::Battery)),
         change(Change::TrayIcon(TrayIcon::Number)),
         change(Change::NotifyWhenFull),
+        change(Change::ControllerBattery),
         Click::Do(Action::Autostart),
         change(Change::CheckForUpdates),
         Click::Do(Action::OpenLog),
@@ -653,8 +656,9 @@ fn settings_say_whose_battery_is_in_the_tray_icon() {
 
 #[test]
 fn switches_show_whether_they_are_on() {
-    let on = |notify_when_full, autostart, check_for_updates| -> Vec<bool> {
-        let shown = settings(Settings { notify_when_full, check_for_updates, ..Settings::default() }, autostart);
+    let on = |notify_when_full, controllers, autostart, check_for_updates| -> Vec<bool> {
+        let chosen = Settings { notify_when_full, check_for_updates, ..Settings::default() };
+        let shown = settings(Settings { controller_battery_over_bluetooth: controllers, ..chosen }, autostart);
         let fills: Vec<(Area, u32)> = shown
             .shapes
             .iter()
@@ -673,9 +677,10 @@ fn switches_show_whether_they_are_on() {
         };
         switches.map(is_on).collect()
     };
-    assert_eq!(on(true, false, false), [true, false, false]);
-    assert_eq!(on(false, true, false), [false, true, false]);
-    assert_eq!(on(false, false, true), [false, false, true]);
+    assert_eq!(on(true, false, false, false), [true, false, false, false]);
+    assert_eq!(on(false, true, false, false), [false, true, false, false]);
+    assert_eq!(on(false, false, true, false), [false, false, true, false]);
+    assert_eq!(on(false, false, false, true), [false, false, false, true]);
 }
 
 #[test]

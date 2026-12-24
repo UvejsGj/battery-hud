@@ -13,6 +13,8 @@ use battery_hud::{airpods, devices, display, issue, log, others, startup, web};
 use std::cell::Cell;
 use std::error::Error;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -95,10 +97,15 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
         let update_orders = update_orders.clone();
         move || _ = update_orders.send(Order::Install)
     };
+    let ask_controllers = Arc::new(AtomicBool::new(settings.controller_battery_over_bluetooth));
     let change = {
-        let events = events.clone();
+        let (events, others, ask) = (events.clone(), others_may_have_changed.clone(), ask_controllers.clone());
         move |change: &Change| {
             let settings = settings::change(&settings_file, change)?;
+            let on = settings.controller_battery_over_bluetooth;
+            if ask.swap(on, Relaxed) != on {
+                others();
+            }
             _ = events.send(Event::Options(Options::from(&settings)));
             _ = update_orders.send(Order::Look(settings.check_for_updates));
             Ok(settings)
@@ -124,7 +131,7 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
         offer_updates(program, tray, orders, settings.check_for_updates, installed);
     });
 
-    let read_others = devices::others(others_may_have_changed);
+    let read_others = devices::others(others_may_have_changed, ask_controllers);
     let tell = events.clone();
     others::watch(read_others, options.mouse_poll, others_inbox, move |devices| _ = tell.send(Event::Others(devices)));
     let tell = events.clone();

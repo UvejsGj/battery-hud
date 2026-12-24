@@ -17,6 +17,9 @@ struct Fake {
     asked: Rc<Cell<bool>>,
     /// When it was plugged in, and what it sends in the first moments after that.
     new: Option<(Instant, Vec<u8>)>,
+    /// How often it was asked for the long reports, and what it sends from then on.
+    switched: Rc<Cell<u32>>,
+    long: Vec<Vec<u8>>,
 }
 
 /// In real life it is about 400.
@@ -29,7 +32,8 @@ impl Controller for Fake {
 
     fn hear(&self, is_wanted: &dyn Fn(&[u8]) -> bool, _: Duration) -> Option<Vec<u8>> {
         let first = self.new.iter().filter(|(at, _)| at.elapsed() < WRONG_FOR).map(|(_, report)| report);
-        first.chain(&self.sends).find(|report| is_wanted(report)).cloned()
+        let sends = if self.switched.get() > 0 { &self.long } else { &self.sends };
+        first.chain(sends).find(|report| is_wanted(report)).cloned()
     }
 
     fn address(&self) -> Option<u64> {
@@ -39,6 +43,10 @@ impl Controller for Fake {
 
     fn connected_for(&self) -> Option<Duration> {
         self.new.as_ref().map(|(at, _)| at.elapsed())
+    }
+
+    fn ask_for_long_reports(&self) {
+        self.switched.set(self.switched.get() + 1);
     }
 }
 
@@ -64,12 +72,17 @@ fn without_battery() -> Vec<u8> {
 }
 
 fn fake(product: u16, bluetooth: bool, sends: Vec<Vec<u8>>) -> Fake {
-    Fake { product, bluetooth, sends, address: None, asked: Rc::default(), new: None }
+    let long = sends.clone();
+    Fake { product, bluetooth, sends, address: None, asked: Rc::default(), new: None, switched: Rc::default(), long }
 }
 
-fn levels(controllers: Vec<Fake>) -> Vec<Level> {
+fn levels(controllers: Vec<Fake>) -> Vec<Level> { levels_when(false, controllers) }
+
+/// `ask` is the setting.
+fn levels_when(ask: bool, controllers: Vec<Fake>) -> Vec<Level> {
     let controllers = Cell::new(Some(controllers));
-    let found = find(&|| controllers.take().unwrap().into_iter().map(|c| Box::new(c) as Box<dyn Controller>).collect());
+    let open = || controllers.take().unwrap().into_iter().map(|c| Box::new(c) as Box<dyn Controller>).collect();
+    let found = find(&open, ask);
     assert!(found.iter().all(|f| f.kind == Kind::Controller && f.status.name.as_deref() == Some("DUALSHOCK 4")));
     found.into_iter().map(|found| found.status.level).collect()
 }
@@ -111,6 +124,38 @@ fn the_short_report_over_bluetooth_is_not_taken_for_the_long_one() {
     assert_eq!(levels(vec![fake(SECOND_MODEL, true, vec![without_battery()])]), []);
     let both = vec![without_battery(), over_bluetooth(0x04)];
     assert_eq!(levels(vec![fake(SECOND_MODEL, true, both)]), [level(45)]);
+}
+
+/// What one says that was just switched on, and how often it was asked for the long reports.
+fn fresh(ask: bool, long: Vec<Vec<u8>>) -> (Vec<Level>, u32) {
+    let controller = Fake { long, ..fake(SECOND_MODEL, true, vec![without_battery()]) };
+    let switched = Rc::clone(&controller.switched);
+    (levels_when(ask, vec![controller]), switched.get())
+}
+
+#[test]
+fn with_the_setting_a_controller_over_bluetooth_is_asked_for_its_battery() {
+    assert_eq!(fresh(true, vec![over_bluetooth(0x06)]), (vec![level(65)], 1));
+    assert_eq!(fresh(true, vec![without_battery()]), (vec![], 1), "some copies cannot do it");
+}
+
+/// Some games cannot read it after that.
+#[test]
+fn without_the_setting_nobody_is_asked() {
+    assert_eq!(fresh(false, vec![over_bluetooth(0x06)]), (vec![], 0));
+}
+
+#[test]
+fn only_a_controller_that_leaves_its_battery_out_is_asked() {
+    let asked = |controller: Fake| {
+        let switched = Rc::clone(&controller.switched);
+        levels_when(true, vec![controller]);
+        switched.get()
+    };
+    assert_eq!(asked(fake(SECOND_MODEL, true, vec![over_bluetooth(0x06)])), 0, "Steam did it already");
+    assert_eq!(asked(fake(SECOND_MODEL, false, vec![on_cable(0x16, 0)])), 0);
+    assert_eq!(asked(fake(SECOND_MODEL, false, vec![])), 0, "on a cable there is nothing to switch");
+    assert_eq!(asked(fake(ADAPTER, false, vec![])), 0);
 }
 
 #[test]
@@ -169,6 +214,6 @@ fn a_controller_that_was_there_before_does_not_have_to_wait() {
 
 #[test]
 fn the_id_has_the_model() {
-    let found = find(&|| vec![Box::new(fake(SECOND_MODEL, false, vec![on_cable(0x16, 0)]))]);
+    let found = find(&|| vec![Box::new(fake(SECOND_MODEL, false, vec![on_cable(0x16, 0)]))], false);
     assert_eq!(found[0].id, DeviceId::Usb { maker: 0x054C, product: SECOND_MODEL });
 }

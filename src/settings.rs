@@ -21,6 +21,8 @@ pub struct Settings {
     pub low_battery_percent: u8,
     /// Whether to tell when a battery is done charging.
     pub notify_when_full: bool,
+    /// Whether to switch PS4 controllers to the long reports over Bluetooth. Some games cannot read those.
+    pub controller_battery_over_bluetooth: bool,
     /// How long the keyboard screen stays on when nobody is there. 0 means always.
     pub screen_off_minutes: u64,
     pub tray_icon: TrayIcon,
@@ -60,6 +62,7 @@ impl Default for Settings {
             hidden_devices: Vec::new(),
             low_battery_percent: 20,
             notify_when_full: true,
+            controller_battery_over_bluetooth: false,
             screen_off_minutes: 5,
             tray_icon: TrayIcon::default(),
             tray_device: None,
@@ -83,6 +86,8 @@ pub enum Change {
     LowBattery(u8),
     /// On or off.
     NotifyWhenFull,
+    /// On or off.
+    ControllerBattery,
     /// In minutes.
     ScreenOff(u64),
     TrayIcon(TrayIcon),
@@ -120,6 +125,9 @@ impl Settings {
             Change::PageSeconds(seconds) => self.page_seconds = *seconds,
             Change::LowBattery(percent) => self.low_battery_percent = *percent,
             Change::NotifyWhenFull => self.notify_when_full = !self.notify_when_full,
+            Change::ControllerBattery => {
+                self.controller_battery_over_bluetooth = !self.controller_battery_over_bluetooth;
+            }
             Change::ScreenOff(minutes) => self.screen_off_minutes = *minutes,
             Change::TrayIcon(icon) => self.tray_icon = *icon,
             Change::TrayDevice(name) => {

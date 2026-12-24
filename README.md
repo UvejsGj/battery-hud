@@ -24,7 +24,7 @@ can stay and open `battery-hud.exe`.
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/panel-dark.png">
-  <img src="assets/readme/panel-light.png" alt="Click the icon near the clock. Your batteries: a panel shows what is on your keyboard right now, and every device with its battery. The eye hides a device from the keyboard, and it stops warning you. A page for each device: click one to see its last 7 days, and when you last charged it. How long they last: the app learns it from your own use, and the first number takes a few hours. Something missing? The app lists the devices it can see, and opens GitHub so you can tell me. Your settings: how often to switch devices, when to warn about a low battery, when to turn the keyboard screen off, what the icon near the clock shows, tell when a battery is full, start with Windows, and look for updates. Changes apply right away.">
+  <img src="assets/readme/panel-light.png" alt="Click the icon near the clock. Your batteries: a panel shows what is on your keyboard right now, and every device with its battery. The eye hides a device from the keyboard, and it stops warning you. A page for each device: click one to see its last 7 days, and when you last charged it. How long they last: the app learns it from your own use, and the first number takes a few hours. Something missing? The app lists the devices it can see, and opens GitHub so you can tell me. Your settings: how often to switch devices, when to warn about a low battery, when to turn the keyboard screen off, what the icon near the clock shows, tell when a battery is full, show the battery of a PS4 controller over Bluetooth, start with Windows, and look for updates. Changes apply right away.">
 </picture></p>
 
 <p><picture>
@@ -46,7 +46,7 @@ can stay and open `battery-hud.exe`.
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/others-dark.png">
-  <img src="assets/readme/others-light.png" alt="Keyboards, headsets and controllers. Works, tested on the real one: PS4 controller on its cable, which shows up as DUALSHOCK 4. Not tested: SteelSeries wireless headsets Arctis 1, 7, 7+, 7P, 7X and 9, Arctis Nova 3P, 3X, 5, 7 and Pro, and GameBuds. AirPods, left and right may be swapped. Logitech and Razer wireless keyboards. Bluetooth keyboards and headsets of any brand, only if Windows shows their battery in its Bluetooth settings. PS4 controller over Bluetooth, only after a program such as Steam has used it. Not supported: SteelSeries wireless keyboards, because how they report their battery is not publicly known. Other brands, such as Corsair, HyperX or Glorious, only work over Bluetooth, not with their USB receiver.">
+  <img src="assets/readme/others-light.png" alt="Keyboards, headsets and controllers. Works, tested on the real one: PS4 controller on its cable or over Bluetooth, which shows up as DUALSHOCK 4. For Bluetooth, first turn it on in the settings. Not tested: SteelSeries wireless headsets Arctis 1, 7, 7+, 7P, 7X and 9, Arctis Nova 3P, 3X, 5, 7 and Pro, and GameBuds. AirPods, left and right may be swapped. Logitech and Razer wireless keyboards. Bluetooth keyboards and headsets of any brand, only if Windows shows their battery in its Bluetooth settings. First PS4 controller, from 2013, and Sony's USB adapter for PS4 controllers. Not supported: SteelSeries wireless keyboards, because how they report their battery is not publicly known. Other brands, such as Corsair, HyperX or Glorious, only work over Bluetooth, not with their USB receiver.">
 </picture></p>
 
 <p><picture>
@@ -72,6 +72,7 @@ The panel has the usual settings. For the others, edit `appsettings.json`, then 
 | `HiddenDevices` | [] | The names of the devices with a crossed-out eye |
 | `LowBatteryPercent` | 20 | **Low battery warning** in the panel. Any number works here, and 0 means off. |
 | `NotifyWhenFull` | true | **Tell when a battery is full** in the panel |
+| `ControllerBatteryOverBluetooth` | false | **PS4 battery over Bluetooth** in the panel |
 | `ScreenOffMinutes` | 5 | **Turn the keyboard screen off** in the panel. Any number works here, and 0 means never. |
 | `TrayIcon` | "Battery" | **Tray icon** in the panel: "Logo", "Battery" or "Number" |
 | `TrayDevice` | null | The name of the device with **Show in the tray icon**. With null it's the emptiest battery. |
@@ -146,8 +147,9 @@ Good to know:
 - AirPods and other Bluetooth devices only show up while Bluetooth is on. Not every device tells when it is charging.
 - A PS4 controller only knows its battery in steps of 10%, and the app shows the middle: 65% is anything from 60 to 69%.
   It guesses a little higher while it's on the cable, so it can also show another step after you plug it in again.
-  Over Bluetooth it does not tell its battery until a program such as Steam asks for it. The app does not ask, because
-  some games cannot read the controller after that, until you switch it off and on again.
+- Over Bluetooth, a PS4 controller does not tell its battery until a program such as Steam asks for it. If you turn on
+  **PS4 battery over Bluetooth** in the settings, the app asks. Some old games cannot read the controller after that. For
+  those, turn the setting off first, and then switch the controller off and on again. On a cable it makes no difference.
 - `--` means that the battery is unknown.
 - The keyboard screen turns off after 5 minutes without mouse or keyboard, and while the PC is locked, because dots that
   are always on wear out. A controller does not count as using the PC.

@@ -58,6 +58,7 @@ fn everything_is_in_the_menu() {
         "  10%",
         "  *20%",
         "*Tell when a battery is full",
+        "PS4 battery over Bluetooth",
         "Turn the keyboard screen off >",
         "  Never",
         "  *After 5 minutes away",
@@ -84,6 +85,7 @@ fn every_choice_does_what_it_says() {
     assert_eq!(of("Off"), Action::Change(Change::LowBattery(0)));
     assert_eq!(of("10%"), Action::Change(Change::LowBattery(10)));
     assert_eq!(of("Tell when a battery is full"), Action::Change(Change::NotifyWhenFull));
+    assert_eq!(of("PS4 battery over Bluetooth"), Action::Change(Change::ControllerBattery));
     assert_eq!(of("Never"), Action::Change(Change::ScreenOff(0)));
     assert_eq!(of("After 15 minutes away"), Action::Change(Change::ScreenOff(15)));
     assert_eq!(of("Number"), Action::Change(Change::TrayIcon(TrayIcon::Number)));

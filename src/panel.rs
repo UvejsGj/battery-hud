@@ -731,9 +731,12 @@ impl Builder<'_> {
         self.choices(("Tray icon", &shows), icons, settings.tray_icon, |icon| format!("{icon:?}"), Change::TrayIcon);
         self.y += GAP;
 
-        self.card(&[40.0, 40.0, 55.0]);
+        self.card(&[40.0, 55.0, 40.0, 55.0]);
         let tell = Action::Change(Change::NotifyWhenFull);
         self.switch("Tell when a battery is full", None, settings.notify_when_full, tell);
+        let help = Some("Some old games won't see the controller");
+        let ask = Action::Change(Change::ControllerBattery);
+        self.switch("PS4 battery over Bluetooth", help, settings.controller_battery_over_bluetooth, ask);
         self.switch("Start with Windows", None, autostart, Action::Autostart);
         let look = Action::Change(Change::CheckForUpdates);
         self.switch("Look for updates", Some("Asks GitHub once a day"), settings.check_for_updates, look);

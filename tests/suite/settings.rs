@@ -21,6 +21,7 @@ fn missing_values_keep_their_defaults() {
     assert_eq!(settings.low_battery_percent, 20);
     assert_eq!(settings.screen_off_minutes, 5);
     assert!(settings.notify_when_full);
+    assert!(!settings.controller_battery_over_bluetooth, "it can get in the way of a game");
     assert!(settings.hidden_devices.is_empty());
 }
 
@@ -110,6 +111,8 @@ fn switches_can_be_turned_off_and_on_again() {
     assert_eq!([updates(), updates()], [false, true]);
     let full = || change(&file.0, &Change::NotifyWhenFull).unwrap().notify_when_full;
     assert_eq!([full(), full()], [false, true]);
+    let controllers = || change(&file.0, &Change::ControllerBattery).unwrap().controller_battery_over_bluetooth;
+    assert_eq!([controllers(), controllers()], [true, false]);
 }
 
 /// The file can be missing when someone only copied the program.

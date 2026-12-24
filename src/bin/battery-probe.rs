@@ -36,7 +36,7 @@ fn main() {
         let mut steelseries = steelseries::mice(&steelseries::open);
         steelseries.extend(steelseries::headsets(&steelseries::open));
         let razer = razer.iter_mut().flat_map(razer::Reader::find).collect();
-        let sony = sony::find(&sony::open);
+        let sony = sony::find(&sony::open, false);
         let bluetooth = bluetooth::connected();
         let sources = [("SteelSeries", steelseries), ("Razer", razer), ("Sony", sony), ("Bluetooth", bluetooth)];
         for (source, found) in sources {

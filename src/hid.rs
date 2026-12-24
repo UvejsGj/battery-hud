@@ -175,6 +175,17 @@ impl HidController {
         // Without the right to write, so that nothing can go wrong in a game.
         OpenOptions::new().read(true).share_mode(SHARE_READ_WRITE).open(&self.0.path).ok()
     }
+
+    /// Asks for a report with facts about it.
+    fn feature(&self, id: u8, length: usize) -> Option<Vec<u8>> {
+        let mut report = vec![0u8; self.0.feature.max(length)];
+        report[0] = id;
+        let size = report.len() as u32;
+        let file = self.open()?;
+        let handle = HANDLE(file.as_raw_handle());
+        let found = unsafe { HidD_GetFeature(handle, report.as_mut_ptr().cast::<c_void>(), size) != 0 };
+        found.then_some(report)
+    }
 }
 
 impl sony::Controller for HidController {
@@ -195,20 +206,17 @@ impl sony::Controller for HidController {
     }
 
     fn address(&self) -> Option<u64> {
-        let file = self.open()?;
-        let handle = HANDLE(file.as_raw_handle());
         if self.bluetooth() {
+            let file = self.open()?;
+            let handle = HANDLE(file.as_raw_handle());
             let mut text = [0u16; 127];
             let size = size_of_val(&text) as u32;
             let found = unsafe { HidD_GetSerialNumberString(handle, text.as_mut_ptr().cast::<c_void>(), size) != 0 };
             return u64::from_str_radix(&until_zero(&text), 16).ok().filter(|_| found);
         }
         const ADDRESS: u8 = 0x12;
-        let mut report = vec![0u8; self.0.feature.max(7)];
-        report[0] = ADDRESS;
-        let size = report.len() as u32;
-        let found = unsafe { HidD_GetFeature(handle, report.as_mut_ptr().cast::<c_void>(), size) != 0 };
-        found.then(|| report[1..7].iter().rev().fold(0, |address, byte| address << 8 | u64::from(*byte)))
+        let report = self.feature(ADDRESS, 7)?;
+        Some(report[1..7].iter().rev().fold(0, |address, byte| address << 8 | u64::from(*byte)))
     }
 
     fn connected_for(&self) -> Option<Duration> {
@@ -219,6 +227,12 @@ impl sony::Controller for HidController {
         let bytes = bluetooth::property(&id, &DEVPKEY_Device_LastArrivalDate, DEVPROP_TYPE_FILETIME)?;
         let connected = Duration::from_nanos(u64::from_le_bytes(bytes.try_into().ok()?).checked_mul(100)?);
         (SystemTime::now().duration_since(UNIX_EPOCH).ok()? + TO_1970).checked_sub(connected)
+    }
+
+    fn ask_for_long_reports(&self) {
+        /// How its motion sensors are set. The answer does not matter, the question alone switches it.
+        const MOTION: u8 = 0x02;
+        self.feature(MOTION, 37);
     }
 }
 

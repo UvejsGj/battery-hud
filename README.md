@@ -1,6 +1,14 @@
 <p><img src="assets/readme/banner.png" alt="Battery HUD. The battery of your mouse, keyboard and headset, on the screen of your SteelSeries keyboard."></p>
 
-This is a beta, and so far it has only been tested on one PC. If you try it with something else, please
+<p align="center">
+  <a href="https://github.com/UvejsGj/battery-hud/releases/latest"><img src="https://img.shields.io/github/v/release/UvejsGj/battery-hud" alt="Latest release"></a>
+  <a href="https://github.com/UvejsGj/battery-hud/releases"><img src="https://img.shields.io/github/downloads/UvejsGj/battery-hud/total" alt="Downloads"></a>
+  <a href="https://github.com/UvejsGj/battery-hud/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/UvejsGj/battery-hud/ci.yml?branch=main&amp;label=CI&amp;logo=github" alt="CI status"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4" alt="Platform: Windows 10 and 11"></a>
+  <a href="LICENSE.txt"><img src="https://img.shields.io/github/license/UvejsGj/battery-hud" alt="License: MIT"></a>
+</p>
+
+So far it has only been tested on one PC. If you try it with something else, please
 [say whether it works](https://github.com/UvejsGj/battery-hud/issues).
 
 <p><picture>
@@ -15,7 +23,7 @@ This is a beta, and so far it has only been tested on one PC. If you try it with
   <img src="assets/readme/install-light.png" alt="Three steps. 1: Get the installer, the file that ends with setup.exe. 2: Open it. Windows may not know it yet. Choose More info, then Run anyway. 3: Click the icon near the clock, or behind the ^ arrow.">
 </picture></p>
 
-Download the installer from the [Releases page](https://github.com/UvejsGj/battery-hud/releases). You need Windows 11, or
+Download the installer from the [latest release](https://github.com/UvejsGj/battery-hud/releases/latest). You need Windows 11, or
 Windows 10 version 2004 or later (only tested on Windows 11).
 
 Already have the app from a zip? Just run the installer. It closes the old copy and takes your settings along, and then

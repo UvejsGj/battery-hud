@@ -1,9 +1,9 @@
 [package]
 name = "battery-hud"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 description = "Shows the battery of wireless devices on a SteelSeries keyboard screen"
-license = "MIT"
+license-file = "LICENSE.txt"
 repository = "https://github.com/UvejsGj/battery-hud"
 publish = false
 default-run = "battery-hud"

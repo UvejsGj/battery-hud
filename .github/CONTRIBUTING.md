@@ -33,4 +33,6 @@ Exit the installed app first (right-click its icon), because only one copy can r
 - **Be careful with what you send to devices.** Some commands change a device for good. Only send what is documented, or
   what another project already uses on the same model, and say in the pull request where you found it.
 
-Everything you add gets the same [MIT license](../LICENSE.txt) as the rest.
+You can read, build and change the code for yourself. To share or sell copies you need my permission, see the
+[license](../LICENSE.txt). If you send me a change, you allow me to use it in Battery HUD, also if I change the license
+later.

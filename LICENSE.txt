@@ -1,21 +1,32 @@
-MIT License
+Battery HUD License
 
-Copyright (c) 2026 UvejsGj
+Copyright (c) 2026 UvejsGj. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+This license is for Battery HUD 1.1.1 and later, and for its source code. Earlier versions came with the MIT license.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+You may, for free:
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+- download, install and use Battery HUD, at home and at work
+- read the source code, and build and change it for your own use
+- fork it on GitHub to suggest a change to this project
+
+You need written permission from UvejsGj before you:
+
+- share copies of Battery HUD or its source code, changed or not, or offer them for download anywhere else
+- sell Battery HUD, or sell something that contains it or parts of it
+- use parts of its source code, its name or its logo in another project that you share or sell
+
+Links to https://github.com/UvejsGj/battery-hud are always fine. To ask for permission, open an issue there.
+
+All other rights stay with UvejsGj. If you do not keep to this license, your permission to use Battery HUD ends. Nothing
+here takes away rights that you have by law, or that GitHub's terms give you on GitHub.
+
+If you send a change to this project, you confirm that you may do so, and you allow UvejsGj to use, change, publish and
+license it as part of Battery HUD, for free and for good.
+
+Battery HUD contains software from others, see THIRD-PARTY.txt. That software keeps its own licenses.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

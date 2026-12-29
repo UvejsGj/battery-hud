@@ -5,7 +5,7 @@
   <a href="https://github.com/UvejsGj/battery-hud/releases"><img src="https://img.shields.io/github/downloads/UvejsGj/battery-hud/total" alt="Downloads"></a>
   <a href="https://github.com/UvejsGj/battery-hud/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/UvejsGj/battery-hud/ci.yml?branch=main&amp;label=CI&amp;logo=github" alt="CI status"></a>
   <a href="#install"><img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4" alt="Platform: Windows 10 and 11"></a>
-  <a href="LICENSE.txt"><img src="https://img.shields.io/github/license/UvejsGj/battery-hud" alt="License: MIT"></a>
+  <a href="LICENSE.txt"><img src="https://img.shields.io/badge/license-free%20to%20use-0B7A55" alt="License: free to use"></a>
 </p>
 
 So far it has only been tested on one PC. If you try it with something else, please
@@ -222,7 +222,8 @@ found out, not their code.
 
 The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) by Jordan Russell and Martijn Laan.
 
-MIT license, see [LICENSE.txt](LICENSE.txt). Included libraries are listed in [THIRD-PARTY.txt](THIRD-PARTY.txt).
+Battery HUD is free to use. To share or sell copies of it, changed or not, you need my permission. The details are in
+[LICENSE.txt](LICENSE.txt). Included libraries are listed in [THIRD-PARTY.txt](THIRD-PARTY.txt).
 
 Battery HUD is an independent project. It is not made, endorsed or supported by SteelSeries, Logitech, Razer, Apple or
 Sony. Their names are trademarks of their owners and are only used to say what the app works with.

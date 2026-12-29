@@ -8,6 +8,6 @@ fn main() -> std::io::Result<()> {
         .set("ProductName", "Battery HUD")
         .set("FileDescription", "Battery HUD")
         .set("CompanyName", "UvejsGj")
-        .set("LegalCopyright", "Copyright (c) 2026 UvejsGj, MIT license")
+        .set("LegalCopyright", "Copyright (c) 2026 UvejsGj")
         .compile()
 }

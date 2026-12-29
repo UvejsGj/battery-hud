@@ -67,7 +67,8 @@ fn everything_is_in_the_menu() {
         "  Logo",
         "  *Battery",
         "  Number",
-        "*Look for updates",
+        "*Look for updates every day",
+        "Check for updates now",
         "*Start with Windows",
         "Open the problem log",
         "Exit",
@@ -89,7 +90,8 @@ fn every_choice_does_what_it_says() {
     assert_eq!(of("Never"), Action::Change(Change::ScreenOff(0)));
     assert_eq!(of("After 15 minutes away"), Action::Change(Change::ScreenOff(15)));
     assert_eq!(of("Number"), Action::Change(Change::TrayIcon(TrayIcon::Number)));
-    assert_eq!(of("Look for updates"), Action::Change(Change::CheckForUpdates));
+    assert_eq!(of("Look for updates every day"), Action::Change(Change::CheckForUpdates));
+    assert_eq!(of("Check for updates now"), Action::Check);
     assert_eq!(of("Start with Windows"), Action::Autostart);
     assert_eq!(of("Exit"), Action::Exit);
 }
@@ -115,10 +117,25 @@ fn other_values_from_the_file_are_offered_too() {
 #[test]
 fn an_update_comes_first() {
     let mut menu = menu(&[], |_| {});
-    menu.update = Update::Available("0.2.0".into());
+    menu.update = Update::Available { version: "0.2.0".into(), news: Vec::new() };
     let items = menu.items(false);
     assert_eq!(text(&items)[2..4], ["Update to 0.2.0", "Refresh"]);
     assert_eq!(action(&items, "Update to 0.2.0"), Some(Action::Update));
     menu.update = Update::Installing;
     assert_eq!(text(&menu.items(false))[2..4], ["(Updating...)", "Refresh"]);
+}
+
+#[test]
+fn a_check_is_only_there_when_it_makes_sense() {
+    let mut menu = menu(&[], |_| {});
+    let mut with = |update| {
+        menu.update = update;
+        text(&menu.items(false)).into_iter().filter(|line| line.contains("heck")).collect::<Vec<_>>()
+    };
+    for update in [Update::None, Update::Newest, Update::Unreachable] {
+        assert_eq!(with(update), ["Check for updates now"]);
+    }
+    assert_eq!(with(Update::Checking), ["(Checking for updates...)"]);
+    assert_eq!(with(Update::Available { version: "0.2.0".into(), news: Vec::new() }), [""; 0]);
+    assert_eq!(with(Update::Installing), [""; 0]);
 }

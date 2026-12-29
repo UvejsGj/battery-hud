@@ -38,6 +38,10 @@ fn menu(hidden: &[&str], update: Update) -> Menu {
     Menu { settings, devices: Vec::new(), update, facts: None }
 }
 
+fn available(version: &str, news: &[&str]) -> Update {
+    Update::Available { version: version.into(), news: news.iter().map(|point| point.to_string()).collect() }
+}
+
 /// Every letter is half as wide as it is high.
 fn measure(text: &str, font: Font) -> f32 {
     text.chars().count() as f32 * font.size() / 2.0
@@ -96,6 +100,10 @@ fn settings(settings: Settings, autostart: bool) -> View {
     view(Screen::Settings, &menu, &Report::default(), autostart, &Colors::LIGHT, &mut still(), &measure)
 }
 
+fn settings_with(update: Update) -> View {
+    view(Screen::Settings, &menu(&[], update), &Report::default(), false, &Colors::LIGHT, &mut still(), &measure)
+}
+
 fn missing(facts: Option<&[&str]>) -> View {
     let facts = facts.map(|facts| facts.iter().map(|fact| fact.to_string()).collect());
     let menu = Menu { facts, ..menu(&[], Update::None) };
@@ -143,6 +151,14 @@ fn bars(view: &View, colors: &Colors) -> Vec<(f32, bool)> {
     view.shapes.iter().filter_map(bar).collect()
 }
 
+/// More of them, and longer ones, than there is room for.
+const NEWS: [&str; 4] = [
+    "Short.",
+    "A point that is so long that it does not fit into a line, and not into two of them either, because it goes on, on and on.",
+    "A point that goes on in the second line, but not any further than that.",
+    "The last one.",
+];
+
 /// All states that look different.
 fn states() -> Vec<(&'static str, View)> {
     let all = [
@@ -160,7 +176,13 @@ fn states() -> Vec<(&'static str, View)> {
         ("all hidden", devices(&all[..1], &["G502 X PLUS"])),
         ("nothing", devices(&[], &[])),
         ("no keyboard", view(Screen::Devices, &menu(&[], Update::None), &unreached, false, &Colors::DARK, &mut still(), &measure)),
-        ("update", with(Update::Available("0.1.0-beta.10".into()))),
+        ("update", with(available("0.1.0-beta.10", &[]))),
+        ("update with news", with(available("10.10.10", &NEWS))),
+        ("settings with news", settings_with(available("10.10.10", &NEWS))),
+        ("installing in the settings", settings_with(Update::Installing)),
+        ("checking", settings_with(Update::Checking)),
+        ("newest", settings_with(Update::Newest)),
+        ("unreachable", settings_with(Update::Unreachable)),
         ("installing", with(Update::Installing)),
         ("looking", missing(None)),
         ("missing", missing(Some(&["A fact", "046d:c547 A fact with a name that is much longer than the panel is wide"]))),
@@ -388,15 +410,68 @@ fn long_facts_go_on_in_the_next_line() {
 #[test]
 fn offers_an_update() {
     let shown = |update| view(Screen::Devices, &menu(&[], update), &report(&[mouse()], &[]), false, &Colors::LIGHT, &mut still(), &measure);
-    let ready = shown(Update::Available("0.1.0-beta.9".into()));
+    let ready = shown(available("0.1.0-beta.9", &[]));
     assert_eq!(texts(&ready)[1], "Beta 9 is ready|Update");
     assert!(clicks(&ready).contains(&Click::Do(Action::Update)));
-    assert_eq!(texts(&shown(Update::Available("0.2.0".into())))[1], "Version 0.2.0 is ready|Update");
+    assert_eq!(texts(&shown(available("0.2.0", &[])))[1], "Version 0.2.0 is ready|Update");
+    assert!(!clicks(&ready).contains(&Click::Do(Action::ReadMore)), "there is nothing to read");
 
     let installing = shown(Update::Installing);
     assert_eq!(texts(&installing)[1], "Updating...");
     assert!(!clicks(&installing).contains(&Click::Do(Action::Update)));
     assert!(!clicks(&shown(Update::None)).contains(&Click::Do(Action::Update)));
+}
+
+/// Only the beginning, because the batteries are what people want to see there.
+#[test]
+fn an_update_says_what_is_new() {
+    let update = || available("1.1.0", &NEWS);
+    let devices = view(Screen::Devices, &menu(&[], update()), &report(&[mouse()], &[]), false, &Colors::LIGHT, &mut still(), &measure);
+    for shown in [devices, settings_with(update())] {
+        let texts = texts(&shown);
+        assert_eq!(texts[1..=7], [
+            "Version 1.1.0 is ready|Update",
+            "Short.",
+            "A point that is so long that it does not fit",
+            "into a line, and not into two of them...",
+            "A point that goes on in the second line, but",
+            "not any further than that.",
+            "Read more",
+        ]);
+        assert!(!texts.contains(&"The last one.".into()));
+        let clicks = clicks(&shown);
+        assert!(clicks.contains(&Click::Do(Action::Update)) && clicks.contains(&Click::Do(Action::ReadMore)));
+    }
+}
+
+#[test]
+fn a_long_word_does_not_stop_the_panel() {
+    let word = "a".repeat(400);
+    let shown = settings_with(available("1.1.0", &[&word, &format!("{word} {word} {word}")]));
+    assert_eq!(texts(&shown).iter().filter(|text| text.starts_with("aaa")).count(), 3);
+}
+
+#[test]
+fn updates_can_be_looked_for_in_the_settings() {
+    let row = |update| {
+        let shown = settings_with(update);
+        (texts(&shown)[1].clone(), clicks(&shown).contains(&Click::Do(Action::Check)))
+    };
+    assert_eq!(row(Update::None), ("New version?|Check for updates".into(), true));
+    assert_eq!(row(Update::Checking), ("Checking...".into(), false));
+    assert_eq!(row(Update::Newest), ("You're up to date|Check for updates".into(), true));
+    assert_eq!(row(Update::Unreachable), ("GitHub did not answer|Check for updates".into(), true));
+    assert_eq!(row(available("1.1.0", &[])), ("Version 1.1.0 is ready|Update".into(), false));
+    assert_eq!(row(Update::Installing), ("Updating...".into(), false));
+}
+
+/// What is below must not jump while someone looks at it.
+#[test]
+fn a_check_does_not_move_the_settings() {
+    let heights = [Update::None, Update::Checking, Update::Newest, Update::Unreachable].map(|update| settings_with(update).height);
+    assert_eq!(heights, [heights[0]; 4]);
+    // A laptop with 1080 lines and 125% has room for this many. The last dots are empty.
+    assert!(heights[0] - 16.0 <= 792.0, "{}", heights[0]);
 }
 
 #[test]
@@ -584,6 +659,7 @@ fn settings_have_all_choices() {
     let shown = settings(Settings::default(), true);
     assert_eq!(texts(&shown), [
         "Settings",
+        "New version?|Check for updates",
         "Switch devices every",
         "If you have more than two",
         "3 s|5 s|10 s",
@@ -606,6 +682,7 @@ fn settings_have_all_choices() {
     ]);
     assert_eq!(clicks(&shown), [
         Click::Open(Screen::Devices),
+        Click::Do(Action::Check),
         change(Change::PageSeconds(3)),
         change(Change::PageSeconds(5)),
         change(Change::PageSeconds(10)),

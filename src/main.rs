@@ -4,7 +4,7 @@ use battery_hud::battery_life::{self, BatteryLife};
 use battery_hud::gamesense::{self, GameSense};
 use battery_hud::keyboard::{Keyboard, Screen};
 use battery_hud::menu::Update;
-use battery_hud::self_update::{self, Installed, News, Order, SelfUpdate, Version};
+use battery_hud::self_update::{self, Installed, News, Order, Release, SelfUpdate, Version};
 use battery_hud::settings::{self, Change, Settings};
 use battery_hud::startup::Autostart;
 use battery_hud::tray::{self, Handlers, Tray};
@@ -97,6 +97,10 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
         let update_orders = update_orders.clone();
         move || _ = update_orders.send(Order::Install)
     };
+    let check = {
+        let update_orders = update_orders.clone();
+        move || _ = update_orders.send(Order::Check)
+    };
     let ask_controllers = Arc::new(AtomicBool::new(settings.controller_battery_over_bluetooth));
     let change = {
         let (events, others, ask) = (events.clone(), others_may_have_changed.clone(), ask_controllers.clone());
@@ -117,6 +121,7 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
         mouse_used: Box::new(mouse_used),
         away: Box::new(away),
         update: Box::new(update),
+        check: Box::new(check),
         change: Box::new(change),
     };
     let tray = Tray::new(handlers, settings.clone(), Autostart::for_this_program()?)?;
@@ -127,7 +132,6 @@ fn run() -> Result<Option<Installed>, Box<dyn Error>> {
     let (installed, update) = channel();
     std::thread::spawn(move || {
         self_update::clean(&program);
-        std::thread::sleep(FIRST_UPDATE_CHECK);
         offer_updates(program, tray, orders, settings.check_for_updates, installed);
     });
 
@@ -179,17 +183,30 @@ fn offer_updates(
     installed: Sender<Installed>,
 ) {
     let current = Version::parse(env!("CARGO_PKG_VERSION")).expect("a test checks this");
-    let updates = SelfUpdate { program, current, fetch: web::get, check_every: UPDATE_CHECK, retry: UPDATE_RETRY };
+    let updates = SelfUpdate {
+        program,
+        current,
+        fetch: web::get,
+        first_check: FIRST_UPDATE_CHECK,
+        check_every: UPDATE_CHECK,
+        retry: UPDATE_RETRY,
+    };
+    let offer = |release: Release| {
+        tray.set_update(Update::Available { version: release.version.to_string(), news: release.news });
+    };
     updates.run(orders, looking, |news| match news {
-        News::Available { version, first_time } => {
-            tray.set_update(Update::Available(version.to_string()));
+        News::Available { release, first_time } => {
+            let version = release.version;
+            offer(release);
             if first_time {
                 tray.notify(&format!("Battery HUD {version} is available"), "Click the battery icon to update.");
             }
         }
         News::Installing => tray.set_update(Update::Installing),
-        News::Failed { version, error } => {
-            tray.set_update(Update::Available(version.to_string()));
+        News::Newest => tray.set_update(Update::Newest),
+        News::Unreachable => tray.set_update(Update::Unreachable),
+        News::Failed { release, error } => {
+            offer(release);
             update_failed(&error);
         }
         News::Installed(update) => {

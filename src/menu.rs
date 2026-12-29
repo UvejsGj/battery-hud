@@ -17,12 +17,29 @@ pub struct Menu {
     pub facts: Option<Vec<String>>,
 }
 
-/// What the menu says about a newer version of the app.
+/// What is known about a newer version of the app.
 pub enum Update {
     None,
-    /// The name of the version.
-    Available(String),
+    /// The user wants to know, and GitHub was asked.
+    Checking,
+    /// The answer to that: there is nothing newer.
+    Newest,
+    /// GitHub did not answer.
+    Unreachable,
+    Available {
+        /// The name of the version.
+        version: String,
+        /// What is new in it, one text for each point.
+        news: Vec<String>,
+    },
     Installing,
+}
+
+impl Update {
+    /// Whether it makes sense to ask GitHub now.
+    pub fn can_check(&self) -> bool {
+        matches!(self, Update::None | Update::Newest | Update::Unreachable)
+    }
 }
 
 pub enum Item {
@@ -37,6 +54,10 @@ pub enum Item {
 pub enum Action {
     Refresh,
     Update,
+    /// Look for an update right now.
+    Check,
+    /// Show the page of the update on GitHub.
+    ReadMore,
     Change(Change),
     Autostart,
     /// Tell GitHub what is missing.
@@ -51,8 +72,8 @@ impl Menu {
         let settings = &self.settings;
         let mut items = vec![Item::Text(concat!("Battery HUD ", env!("CARGO_PKG_VERSION")).into()), Item::Line];
         match &self.update {
-            Update::None => {}
-            Update::Available(version) => items.push(choice(format!("Update to {version}"), false, Action::Update)),
+            Update::None | Update::Checking | Update::Newest | Update::Unreachable => {} // see further below
+            Update::Available { version, .. } => items.push(choice(format!("Update to {version}"), false, Action::Update)),
             Update::Installing => items.push(Item::Text("Updating...".into())),
         }
         items.extend([
@@ -84,7 +105,14 @@ impl Menu {
                 text: "Tray icon".into(),
                 items: TRAY_ICONS.map(|icon| self.tray_icon(icon)).into(),
             },
-            choice("Look for updates", settings.check_for_updates, Action::Change(Change::CheckForUpdates)),
+            choice("Look for updates every day", settings.check_for_updates, Action::Change(Change::CheckForUpdates)),
+        ]);
+        match &self.update {
+            Update::Checking => items.push(Item::Text("Checking for updates...".into())),
+            update if update.can_check() => items.push(choice("Check for updates now", false, Action::Check)),
+            _ => {}
+        }
+        items.extend([
             choice("Start with Windows", autostart, Action::Autostart),
             choice("Open the problem log", false, Action::OpenLog),
             choice("Exit", false, Action::Exit),

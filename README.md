@@ -32,7 +32,7 @@ can stay and open `battery-hud.exe`.
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/panel-dark.png">
-  <img src="assets/readme/panel-light.png" alt="Click the icon near the clock. Your batteries: a panel shows what is on your keyboard right now, and every device with its battery. The eye hides a device from the keyboard, and it stops warning you. A page for each device: click one to see its last 7 days, and when you last charged it. How long they last: the app learns it from your own use, and the first number takes a few hours. Something missing? The app lists the devices it can see, and opens GitHub so you can tell me. Your settings: how often to switch devices, when to warn about a low battery, when to turn the keyboard screen off, what the icon near the clock shows, tell when a battery is full, show the battery of a PS4 controller over Bluetooth, start with Windows, and look for updates. Changes apply right away.">
+  <img src="assets/readme/panel-light.png" alt="Click the icon near the clock. Your batteries: a panel shows what is on your keyboard right now, and every device with its battery. The eye hides a device from the keyboard, and it stops warning you. A page for each device: click one to see its last 7 days, and when you last charged it. How long they last: the app learns it from your own use, and the first number takes a few hours. Something missing? The app lists the devices it can see, and opens GitHub so you can tell me. Your settings: a button to check for updates, how often to switch devices, when to warn about a low battery, when to turn the keyboard screen off, what the icon near the clock shows, tell when a battery is full, show the battery of a PS4 controller over Bluetooth, start with Windows, and look for updates. Changes apply right away.">
 </picture></p>
 
 <p><picture>
@@ -42,7 +42,7 @@ can stay and open `battery-hud.exe`.
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/updates-dark.png">
-  <img src="assets/readme/updates-light.png" alt="New version? One click. The app looks once a day and asks you first. Your settings stay as they are.">
+  <img src="assets/readme/updates-light.png" alt="New version? One click. The app looks once a day, or when you click Check for updates. It tells you what's new and asks you first. Your settings stay as they are.">
 </picture></p>
 
 ## What works
@@ -122,7 +122,7 @@ screen off, it asks Windows how long ago you last used a mouse or keyboard, but 
 
 It only uses the internet to look for updates. For that it asks GitHub for the list of versions, and sends nothing about
 you or your devices. As with every website you open, GitHub sees your IP address. If you turn off **Look for updates**,
-the app does not use the internet at all.
+the app only goes online when you click **Check for updates** or **Update**.
 
 **Something missing?** first shows you a text with your battery levels and the models of your USB and Bluetooth devices,
 without serial numbers or Bluetooth names. If you then choose **Open GitHub**, your browser opens a form with this text
@@ -169,6 +169,8 @@ Good to know:
   when a battery is low, until you charge the device. For AirPods, the emptier one in use counts.
 - The icon shows the logo while no battery level is known. A device that charges only counts when all of them do.
 - Right-click the icon for a plain menu with the same settings.
+- The app looks for a new version once a day. You don't have to wait for that: click **Check for updates** at the top of
+  the settings, or **Check for updates now** in the menu. If there is one, you see what is new before you install it.
 - The panel does not move if **Animation effects** are off in the Windows settings, under **Accessibility**.
 - Opening the app again while it runs opens the panel.
 - Beta 5 and older cannot update themselves. Run the installer instead, it keeps your settings.

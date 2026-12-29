@@ -1,4 +1,4 @@
-use battery_hud::self_update::{Order, self, Installed, News, Release, SelfUpdate, Version, install, newest, sha256};
+use battery_hud::self_update::{Order, self, Installed, News, Release, SelfUpdate, Version, install, newest, page, sha256, whats_new};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::fs;
@@ -90,6 +90,58 @@ fn an_answer_that_is_not_a_list_of_releases_is_an_error() {
     assert!(newest(r#"{ "message": "API rate limit exceeded" }"#, version("0.1.0")).is_err());
 }
 
+/// How the texts of the releases look on GitHub.
+const TEXT: &str = "Shows the battery of your mouse.\r
+\r
+## New in 1.1.0\r
+\r
+- **Check for updates:** with a button, see `Settings`.\r
+- The [README](https://github.com/UvejsGj/battery-hud#readme) has [two](a) links.\r
+\r
+### Small things\r
+Nothing else changed.\r
+\r
+## Install\r
+\r
+- Open it.\r
+";
+
+#[test]
+fn the_text_of_a_release_says_what_is_new() {
+    assert_eq!(whats_new(TEXT), [
+        "Check for updates: with a button, see Settings.",
+        "The README has two links.",
+        "Nothing else changed.",
+    ]);
+}
+
+#[test]
+fn a_text_without_news_has_none() {
+    for text in ["", "It works.", "## Install\n- Open it.", "## New in 1.1.0", "## New in 1.1.0\n## Install\n- Open it."] {
+        assert_eq!(whats_new(text), [""; 0], "{text:?}");
+    }
+    assert_eq!(whats_new("## New\n- a ](b [c](d [e]f)"), ["a ](b c"], "broken links do no harm");
+}
+
+#[test]
+fn an_update_brings_its_news() {
+    let news = |body: Option<Value>| {
+        let mut release = release("1.1.0");
+        if let Some(body) = body {
+            release["body"] = body;
+        }
+        newest(&json!([release]).to_string(), version("1.0.0")).unwrap().unwrap().news
+    };
+    assert_eq!(news(Some(json!(TEXT))).len(), 3);
+    assert_eq!(news(Some(Value::Null)), [""; 0]);
+    assert_eq!(news(None), [""; 0]);
+}
+
+#[test]
+fn every_version_has_a_page() {
+    assert_eq!(page("1.1.0"), "https://github.com/UvejsGj/battery-hud/releases/tag/v1.1.0");
+}
+
 #[test]
 fn checksum_is_a_real_sha256() {
     assert_eq!(sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
@@ -124,7 +176,7 @@ impl Pc {
     }
 
     fn install_checked(&self, sha256: &str) -> io::Result<Installed> {
-        let release = Release { version: version("0.1.0-beta.7"), zip: "the zip".into(), sha256: sha256.into() };
+        let release = Release { version: version("0.1.0-beta.7"), zip: "the zip".into(), sha256: sha256.into(), news: Vec::new() };
         install(&release, &self.program, &|url| {
             assert_eq!(url, "the zip");
             Ok(self.zip.clone())
@@ -250,7 +302,8 @@ fn run_with(
         false => answers.borrow_mut().next().expect("asked too often").map(String::into_bytes),
     };
     let current = version("0.1.0-beta.6");
-    let updates = SelfUpdate { program: pc.program.clone(), current, fetch, check_every: NEVER, retry };
+    let program = pc.program.clone();
+    let updates = SelfUpdate { program, current, fetch, first_check: Duration::ZERO, check_every: NEVER, retry };
     updates.run(clicks, looking, |item| {
         log.borrow_mut().push(name(&item));
         let mut click = click.borrow_mut();
@@ -268,7 +321,15 @@ fn name(news: &News) -> &'static str {
         News::Failed { .. } => "failed",
         News::Installed(_) => "installed",
         News::Stopped => "stopped",
+        News::Newest => "newest",
+        News::Unreachable => "unreachable",
     }
+}
+
+/// Asks GitHub only once by itself, `first_check` after the start.
+fn updates<F>(pc: &Pc, fetch: F, first_check: Duration) -> SelfUpdate<F> {
+    let current = version("0.1.0-beta.6");
+    SelfUpdate { program: pc.program.clone(), current, fetch, first_check, check_every: NEVER, retry: NEVER }
 }
 
 fn list(version: &str) -> io::Result<String> {
@@ -281,8 +342,8 @@ fn an_update_is_announced_only_once() {
     let offered = |version: &str| {
         let seen = RefCell::new(None);
         run(&pc, vec![list(version)], NEVER, |news, _| {
-            let News::Available { version, first_time } = news else { panic!("not offered") };
-            *seen.borrow_mut() = Some((version.to_string(), *first_time));
+            let News::Available { release, first_time } = news else { panic!("not offered") };
+            *seen.borrow_mut() = Some((release.version.to_string(), *first_time));
             false
         });
         seen.into_inner().unwrap()
@@ -368,8 +429,7 @@ fn looking_for_updates_can_be_switched_on_and_off_while_running() {
 fn github_is_not_asked_when_looking_for_updates_is_off() {
     let pc = Pc::new("off");
     let fetch = |_: &str| -> io::Result<Vec<u8>> { panic!("asked although it is off") };
-    let current = version("0.1.0-beta.6");
-    let updates = SelfUpdate { program: pc.program.clone(), current, fetch, check_every: NEVER, retry: NEVER };
+    let updates = updates(&pc, fetch, Duration::ZERO);
     let (orders, inbox) = channel();
     orders.send(Order::Install).unwrap();
     let running = std::thread::spawn(move || updates.run(inbox, false, |_| panic!("nothing can happen")));
@@ -390,8 +450,7 @@ fn github_is_asked_only_once_when_looking_for_updates_stays_on() {
             Ok(b"[]".to_vec())
         }
     };
-    let current = version("0.1.0-beta.6");
-    let updates = SelfUpdate { program: pc.program.clone(), current, fetch, check_every: NEVER, retry: NEVER };
+    let updates = updates(&pc, fetch, Duration::ZERO);
     let (orders, inbox) = channel();
     let running = std::thread::spawn(move || updates.run(inbox, true, |_| panic!("there is no update")));
     for _ in 0..3 {
@@ -413,4 +472,80 @@ fn an_update_that_is_no_longer_offered_is_not_installed() {
         false
     });
     assert_eq!(told, ["available", "stopped"]);
+}
+
+/// What someone hears who clicks Check for updates while the app does not look by itself.
+fn check(pc: &Pc, answer: io::Result<String>) -> Vec<&'static str> {
+    run_with(pc, vec![answer], NEVER, false, &[Order::Check], |_, _| false)
+}
+
+#[test]
+fn a_check_always_has_an_answer() {
+    let pc = Pc::new("check");
+    assert_eq!(check(&pc, list("0.1.0-beta.7")), ["available"]);
+    assert_eq!(check(&pc, list("0.1.0-beta.6")), ["newest"]);
+    assert_eq!(check(&pc, Err(io::ErrorKind::TimedOut.into())), ["unreachable"]);
+    assert_eq!(check(&pc, Ok("oops".into())), ["unreachable"]);
+}
+
+#[test]
+fn an_update_found_by_a_check_can_be_installed() {
+    let pc = Pc::new("check and install");
+    let answer = list("0.1.0-beta.7").map(|list| list.replace(&"ab".repeat(32), &sha256(&pc.zip)));
+    let told = run_with(&pc, vec![answer], NEVER, false, &[Order::Check], |news, orders| {
+        orders.send(Order::Install).unwrap();
+        !matches!(news, News::Installed(_))
+    });
+    assert_eq!(told, ["available", "installing", "installed"]);
+    assert_eq!(pc.read("battery-hud.exe"), "7");
+}
+
+/// Who asked sees the answer in the panel, and needs no notification about it, now or later.
+#[test]
+fn an_update_found_by_a_check_is_not_announced() {
+    let pc = Pc::new("check quietly");
+    for (looking, orders) in [(false, &[Order::Check][..]), (true, &[])] {
+        run_with(&pc, vec![list("0.1.0-beta.7")], NEVER, looking, orders, |news, _| {
+            assert!(matches!(news, News::Available { first_time: false, .. }), "looking: {looking}");
+            false
+        });
+    }
+}
+
+/// The computer is busy at first, so the app waits before it asks by itself. A click does not wait for that.
+#[test]
+fn a_check_comes_before_the_first_look() {
+    let pc = Pc::new("early");
+    let asked = |first_check, order: Option<Order>| {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        let fetch = move |_: &str| {
+            count.fetch_add(1, Ordering::Relaxed);
+            Ok(b"[]".to_vec())
+        };
+        let updates = updates(&pc, fetch, first_check);
+        let (orders, inbox) = channel();
+        if let Some(order) = order {
+            orders.send(order).unwrap();
+        }
+        let running = std::thread::spawn(move || updates.run(inbox, true, |_| {}));
+        std::thread::sleep(Duration::from_millis(100));
+        drop(orders);
+        running.join().unwrap();
+        asked.load(Ordering::Relaxed)
+    };
+    assert_eq!(asked(NEVER, None), 0);
+    assert_eq!(asked(NEVER, Some(Order::Check)), 1);
+    assert_eq!(asked(Duration::from_millis(20), None), 1);
+}
+
+/// It is on the screen already when the click arrives.
+#[test]
+fn github_is_not_asked_again_about_an_update_that_is_offered() {
+    let pc = Pc::new("twice");
+    let told = run_with(&pc, vec![list("0.1.0-beta.7")], NEVER, true, &[], |_, orders| {
+        orders.send(Order::Check).unwrap();
+        false
+    });
+    assert_eq!(told, ["available"]);
 }

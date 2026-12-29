@@ -10,6 +10,7 @@ use std::{fmt, fs, io};
 use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 
 const RELEASES: &str = "https://api.github.com/repos/UvejsGj/battery-hud/releases";
+const PAGES: &str = "https://github.com/UvejsGj/battery-hud/releases/tag/v";
 /// Only files from here are installed.
 const DOWNLOADS: &str = "https://github.com/UvejsGj/battery-hud/releases/download/";
 
@@ -60,6 +61,34 @@ pub struct Release {
     pub version: Version,
     pub zip: String,
     pub sha256: String,
+    /// What is new in it, one text for each point.
+    pub news: Vec<String>,
+}
+
+/// The page of a version on GitHub.
+pub fn page(version: &str) -> String {
+    PAGES.to_string() + version
+}
+
+/// The points below the heading "New in ..." of a release's text.
+pub fn whats_new(text: &str) -> Vec<String> {
+    let lines = text.lines().map(str::trim);
+    let below = lines.skip_while(|line| !line.starts_with("## New")).skip(1).take_while(|line| !line.starts_with("## "));
+    below.filter(|line| !line.is_empty() && !line.starts_with('#')).map(plain).collect()
+}
+
+/// Removes the marks for points, bold letters, code and links.
+fn plain(line: &str) -> String {
+    let mut line = line.strip_prefix("- ").unwrap_or(line).replace("**", "").replace('`', "");
+    let mut from = 0;
+    while let Some(middle) = line[from..].find("](").map(|at| from + at) {
+        from = middle + 2;
+        if let (Some(start), Some(end)) = (line[..middle].rfind('['), line[middle..].find(')')) {
+            line = format!("{}{}{}", &line[..start], &line[start + 1..middle], &line[middle + end + 1..]);
+            from = middle - 1;
+        }
+    }
+    line
 }
 
 /// Picks the newest version from GitHub's list of releases, or None when there is nothing newer.
@@ -72,6 +101,8 @@ pub fn newest(list: &str, current: Version) -> serde_json::Result<Option<Release
 #[derive(Deserialize)]
 struct Listed {
     tag_name: String,
+    /// GitHub has none for a release without a text.
+    body: Option<String>,
     assets: Vec<Asset>,
 }
 
@@ -93,6 +124,7 @@ impl Listed {
             version,
             zip: asset.browser_download_url,
             sha256,
+            news: whats_new(&self.body.unwrap_or_default()),
         })
     }
 }
@@ -105,13 +137,17 @@ const NO_WINDOW: u32 = 0x08000000;
 
 pub enum News {
     Available {
-        version: Version,
-        /// False when an earlier start of the app has announced this version already.
+        release: Release,
+        /// False when the user asked for it, or when an earlier start of the app has announced this version already.
         first_time: bool,
     },
     Installing,
+    /// The user asked, and there is nothing newer.
+    Newest,
+    /// The user asked, but GitHub did not answer.
+    Unreachable,
     Failed {
-        version: Version,
+        release: Release,
         error: io::Error,
     },
     /// The app has to end now, and then call `start`.
@@ -125,6 +161,8 @@ pub enum News {
 pub enum Order {
     /// Install the update that was told last.
     Install,
+    /// Look for an update right now, also if that is switched off.
+    Check,
     /// Look for updates, or stop that.
     Look(bool),
 }
@@ -134,16 +172,18 @@ pub struct SelfUpdate<F> {
     pub current: Version,
     /// Downloads an address.
     pub fetch: F,
+    /// How long to wait after the start.
+    pub first_check: Duration,
     pub check_every: Duration,
     /// How long to wait after GitHub did not answer.
     pub retry: Duration,
 }
 
 impl<F: Fn(&str) -> io::Result<Vec<u8>>> SelfUpdate<F> {
-    /// Follows the `orders` until their sender is gone. It starts to look for updates at once if `looking` is true.
+    /// Follows the `orders` until their sender is gone. It also looks for updates by itself if `looking` is true.
     pub fn run(self, orders: Receiver<Order>, mut looking: bool, tell: impl Fn(News)) {
         let mut offered = None;
-        let mut next_check = Instant::now();
+        let mut next_check = Instant::now() + self.first_check;
         loop {
             let order = match looking {
                 true => orders.recv_timeout(next_check.saturating_duration_since(Instant::now())),
@@ -164,20 +204,26 @@ impl<F: Fn(&str) -> io::Result<Vec<u8>>> SelfUpdate<F> {
                         Ok(installed) => return tell(News::Installed(installed)),
                         Err(error) => {
                             clean(&self.program);
-                            tell(News::Failed { version: release.version, error });
+                            tell(News::Failed { release: release.clone(), error });
                         }
                     }
                 }
-                (Ok(_), _) => {}
-                (Err(RecvTimeoutError::Timeout), _) => {
+                (Ok(Order::Check), None) | (Err(RecvTimeoutError::Timeout), _) => {
+                    let asked = order == Ok(Order::Check);
                     let found = self.check();
                     next_check = Instant::now() + if found.is_ok() { self.check_every } else { self.retry };
-                    if let Ok(Some(release)) = found {
-                        let version = release.version;
-                        offered = Some(release);
-                        tell(News::Available { version, first_time: self.announce(version) });
+                    match found {
+                        Ok(Some(release)) => {
+                            let first_time = self.announce(release.version) && !asked;
+                            offered = Some(release.clone());
+                            tell(News::Available { release, first_time });
+                        }
+                        Ok(None) if asked => tell(News::Newest),
+                        Err(_) if asked => tell(News::Unreachable),
+                        _ => {}
                     }
                 }
+                (Ok(_), _) => {}
                 (Err(RecvTimeoutError::Disconnected), _) => return,
             }
         }

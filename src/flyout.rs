@@ -102,7 +102,7 @@ fn with<T>(f: impl FnOnce(&mut Panel) -> T) -> Option<T> {
 }
 
 /// Opens the panel in the corner of the screen that is nearest to `icon`.
-pub fn open(owner: HWND, content: Content, icon: POINT) -> Result<()> {
+pub fn open(owner: HWND, content: Content, icon: POINT, screen: Screen) -> Result<()> {
     if let Some(window) = with(|panel| panel.window) {
         let _ = unsafe { SetForegroundWindow(window) };
         return Ok(());
@@ -156,7 +156,7 @@ pub fn open(owner: HWND, content: Content, icon: POINT) -> Result<()> {
             look: Look::new(dpi as f32 / 96.0, dark),
             glide,
             opened: now,
-            screen: Screen::default(),
+            screen,
             view: View { height: 0.0, shapes: Vec::new(), buttons: Vec::new(), lights: Vec::new() },
             picture: None,
             leaving: None,

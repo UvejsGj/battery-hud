@@ -8,7 +8,7 @@ use crate::menu::{Action, LOW_BATTERY, Menu, PAGE_SECONDS, SCREEN_OFF, TRAY_ICON
 use crate::model::{Kind, Level};
 use crate::paint::Icon;
 use crate::picture::{self, Picture};
-use crate::settings::{Change, Settings, TrayIcon};
+use crate::settings::{Change, TrayIcon};
 use crate::updater::Report;
 use std::time::Duration;
 
@@ -260,7 +260,7 @@ pub fn view(
     match screen {
         Screen::Devices => view.devices(menu, report),
         Screen::Device(device) => view.page(device, menu, report),
-        Screen::Settings => view.settings(&menu.settings, autostart),
+        Screen::Settings => view.settings(menu, autostart),
         Screen::Missing => view.missing(menu.facts.as_deref()),
     }
     View { height: view.y - GAP + LEFT, shapes: view.shapes, buttons: view.buttons, lights: view.lights }
@@ -300,11 +300,7 @@ impl Builder<'_> {
         self.icon_button(Icon::Settings, LEFT + 296.0, y, self.colors.text, Click::Open(Screen::Settings));
         self.y += 32.0 + GAP;
 
-        match &menu.update {
-            Update::None => {}
-            Update::Available(version) => self.update(&ready(version), true),
-            Update::Installing => self.update("Updating...", false),
-        }
+        self.offer(&menu.update);
 
         if report.all.iter().all(|entry| entry.name.is_none()) {
             let help = "Switch your mouse on, or check that its receiver is plugged in.";
@@ -352,9 +348,25 @@ impl Builder<'_> {
         self.y += GAP;
     }
 
-    fn update(&mut self, text: &str, can_be_chosen: bool) {
+    /// Returns whether there is an update.
+    fn offer(&mut self, update: &Update) -> bool {
+        match update {
+            Update::Available { version, news } => self.update(&ready(version), news, true),
+            Update::Installing => self.update("Updating...", &[], false),
+            _ => return false,
+        }
+        true
+    }
+
+    fn update(&mut self, text: &str, news: &[String], can_be_chosen: bool) {
+        const LINE: f32 = 16.0;
+        const NEWS: f32 = LEFT + 53.0;
+        const NEWS_WIDTH: f32 = INNER - 53.0 - 12.0;
         let (y, colors) = (self.y, self.colors);
-        self.fill(area(LEFT, y, INNER, 46.0), 8.0, colors.ok_soft);
+        let news = self.beginning(news, NEWS_WIDTH - 1.0);
+        let below: f32 = news.iter().map(|lines| lines.len() as f32 * LINE + 4.0).sum();
+        let height = if news.is_empty() { 46.0 } else { 42.0 + below + 30.0 };
+        self.fill(area(LEFT, y, INNER, height), 8.0, colors.ok_soft);
         self.icon(Icon::Download, area(LEFT + 12.0, y + 13.0, 20.0, 20.0), colors.ok);
         self.text(text, area(LEFT + 42.0, y + 8.0, 190.0, 30.0), Font::Strong, colors.text, Align::Left);
         if can_be_chosen {
@@ -363,7 +375,57 @@ impl Builder<'_> {
             self.text("Update", button, Font::Strong, colors.on_accent, Align::Center);
             self.button(button, 4.0, Click::Do(Action::Update));
         }
-        self.y += 46.0 + GAP;
+
+        let mut at = y + 42.0;
+        for lines in &news {
+            self.fill(area(LEFT + 42.0, at + 6.0, 4.0, 4.0), 2.0, colors.text2);
+            for line in lines {
+                self.text(line, area(NEWS, at, NEWS_WIDTH, LINE), Font::Small, colors.text2, Align::Left);
+                at += LINE;
+            }
+            at += 4.0;
+        }
+        if !news.is_empty() {
+            const MORE: &str = "Read more";
+            let more = area(LEFT + 34.0, at, (self.measure)(MORE, Font::Small) + 16.0, 24.0);
+            self.text(MORE, more, Font::Small, colors.ok, Align::Center);
+            self.button(more, 4.0, Click::Do(Action::ReadMore));
+        }
+        self.y += height + GAP;
+    }
+
+    /// The first lines of the first points, each at most this wide.
+    fn beginning(&self, points: &[String], width: f32) -> Vec<Vec<String>> {
+        const POINTS: usize = 3;
+        const LINES: usize = 2;
+        let is_wide = |line: &str| (self.measure)(line, Font::Small) > width;
+        let mut points: Vec<_> = points.iter().take(POINTS).map(|point| self.lines(point, Font::Small, width)).collect();
+        for lines in points.iter_mut().filter(|lines| lines.len() > LINES) {
+            lines.truncate(LINES);
+            let mut words: Vec<&str> = lines[LINES - 1].split(' ').collect();
+            while words.len() > 1 && is_wide(&(words.join(" ") + "...")) {
+                words.pop();
+            }
+            lines[LINES - 1] = words.join(" ").trim_end_matches(['.', ',', ':']).to_string() + "...";
+        }
+        points
+    }
+
+    /// Where people can look for an update right now.
+    fn check(&mut self, update: &Update) {
+        let text = match update {
+            Update::Checking => "Checking...",
+            Update::Newest => "You're up to date",
+            Update::Unreachable => "GitHub did not answer",
+            _ => "New version?",
+        };
+        self.card(&[40.0]);
+        let place = area(LEFT + 13.0, self.y + 10.0, 173.0, 20.0);
+        self.text(text, place, Font::Strong, self.colors.text, Align::Left);
+        if update.can_check() {
+            self.small_button("Check for updates", area(LEFT + 194.0, self.y + 6.0, 122.0, 28.0), Action::Check);
+        }
+        self.y += 41.0 + GAP;
     }
 
     /// The part of the keyboard with the screen, and below what is on it.
@@ -695,9 +757,12 @@ impl Builder<'_> {
         lines
     }
 
-    fn settings(&mut self, settings: &Settings, autostart: bool) {
-        let colors = self.colors;
+    fn settings(&mut self, menu: &Menu, autostart: bool) {
+        let (settings, colors) = (&menu.settings, self.colors);
         self.back("Settings");
+        if !self.offer(&menu.update) {
+            self.check(&menu.update);
+        }
 
         self.card(&[105.0; 4]);
         self.choices(

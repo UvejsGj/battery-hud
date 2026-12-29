@@ -11,7 +11,7 @@ use crate::panel::{self, Colors, Measure, Screen, View};
 use crate::settings::{Change, Settings, TrayIcon};
 use crate::startup::Autostart;
 use crate::updater::Report;
-use crate::{hid, issue, log, motion, tray_icon};
+use crate::{hid, issue, log, motion, self_update, tray_icon};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, OnceLock};
@@ -48,6 +48,8 @@ pub struct Handlers {
     pub away: Box<dyn Fn(bool) -> Receiver<()> + Send + Sync>,
     /// The user wants the version that `set_update` offers.
     pub update: Box<dyn Fn() + Send + Sync>,
+    /// The user wants to know whether there is an update. The answer comes with `set_update`.
+    pub check: Box<dyn Fn() + Send + Sync>,
     /// The user chose something that has to be saved. Returns the settings with it.
     pub change: Box<dyn Fn(&Change) -> Changed + Send + Sync>,
 }
@@ -254,11 +256,14 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM
                 WM_LBUTTONUP => {
                     let mut mouse = POINT::default();
                     let _ = GetCursorPos(&mut mouse);
-                    open_panel(window, mouse);
+                    open_panel(window, mouse, Screen::default());
                 }
-                NIN_BALLOONUSERCLICK => open_panel(window, place_of_icon(window)),
+                NIN_BALLOONUSERCLICK => open_panel(window, place_of_icon(window), Screen::default()),
                 WM_RBUTTONUP => {
                     if let Some(action) = choose_from_menu(window, state) {
+                        if action == Action::Check {
+                            open_panel(window, place_of_icon(window), Screen::Settings); // it shows the answer
+                        }
                         act(window, action);
                     }
                 }
@@ -269,7 +274,7 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM
                 flyout::refresh();
             }
             OPEN => {
-                open_panel(window, place_of_icon(window));
+                open_panel(window, place_of_icon(window), Screen::default());
                 return LRESULT(1);
             }
             WM_DEVICECHANGE => {
@@ -310,8 +315,15 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, w: WPARAM
     LRESULT(0)
 }
 
-fn open_panel(window: HWND, icon: POINT) {
-    if let Err(error) = flyout::open(window, Content { view, act }, icon) {
+fn open_panel(window: HWND, icon: POINT, screen: Screen) {
+    let state = STATE.get().expect("set before the window is created");
+    {
+        let mut menu = state.menu.lock().unwrap();
+        if menu.update.can_check() {
+            menu.update = Update::None; // an answer from before may no longer be true
+        }
+    }
+    if let Err(error) = flyout::open(window, Content { view, act }, icon, screen) {
         show_error(&format!("The panel does not open. Right-click the icon instead.\n\n{error}"));
     }
 }
@@ -378,6 +390,24 @@ fn act(window: HWND, action: Action) {
     match action {
         Action::Refresh => (state.handlers.refresh)(),
         Action::Update => (state.handlers.update)(),
+        Action::Check => {
+            let mut menu = state.menu.lock().unwrap();
+            // The answer to an earlier look may have come while the user clicked.
+            if menu.update.can_check() {
+                menu.update = Update::Checking;
+                (state.handlers.check)();
+            }
+        }
+        Action::ReadMore => {
+            let version = match &state.menu.lock().unwrap().update {
+                Update::Available { version, .. } => version.clone(),
+                _ => return,
+            };
+            let page = self_update::page(&version);
+            if !issue::open(&page) {
+                show_error(&format!("The browser does not open. You can go there yourself:\n\n{page}"));
+            }
+        }
         Action::Change(change) => match (state.handlers.change)(&change) {
             Ok(settings) => {
                 state.menu.lock().unwrap().settings = settings;

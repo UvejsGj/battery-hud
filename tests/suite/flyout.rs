@@ -137,7 +137,7 @@ fn the_ring_of_the_keyboard_has_no_gaps() {
 
 #[test]
 fn draws_the_whole_panel_at_any_scale() {
-    let update = Update::Available("1.0".into());
+    let update = Update::Available { version: "1.0".into(), news: vec!["A point".into()] };
     let menu = Menu { settings: Settings::default(), devices: Vec::new(), update, facts: Some(vec!["A fact".into()]) };
     let mut glide = Glide::new(false, Instant::now());
     for (scale, dark) in [(1.0, false), (1.25, true), (1.5, false), (2.0, true)] {

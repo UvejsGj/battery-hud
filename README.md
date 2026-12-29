@@ -5,7 +5,7 @@ This is a beta, and so far it has only been tested on one PC. If you try it with
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/screen-dark.png">
-  <img src="assets/readme/screen-light.png" alt="On your keyboard: two devices at once, each with its name, a battery bar and the percentage. A lightning bolt while charging. More than two devices take turns, for example AirPods with left, right and case. A low battery stands out in a white box.">
+  <img src="assets/readme/screen-light.png" alt="On your keyboard: two devices at once, each with its name, a battery bar and the percentage. A lightning bolt while charging. More than two devices take turns. A low battery stands out in a white box.">
 </picture></p>
 
 ## Install
@@ -46,7 +46,7 @@ can stay and open `battery-hud.exe`.
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/others-dark.png">
-  <img src="assets/readme/others-light.png" alt="Keyboards, headsets and controllers. Works, tested on the real one: PS4 controller on its cable or over Bluetooth, which shows up as DUALSHOCK 4. For Bluetooth, first turn it on in the settings. Not tested: SteelSeries wireless headsets Arctis 1, 7, 7+, 7P, 7X and 9, Arctis Nova 3P, 3X, 5, 7 and Pro, and GameBuds. AirPods, left and right may be swapped. Logitech and Razer wireless keyboards. Bluetooth keyboards and headsets of any brand, only if Windows shows their battery in its Bluetooth settings. First PS4 controller, from 2013, and Sony's USB adapter for PS4 controllers. Not supported: SteelSeries wireless keyboards, because how they report their battery is not publicly known. Other brands, such as Corsair, HyperX or Glorious, only work over Bluetooth, not with their USB receiver.">
+  <img src="assets/readme/others-light.png" alt="Keyboards, headsets and controllers. Works, tested on the real one: PS4 controller on its cable or over Bluetooth, which shows up as DUALSHOCK 4. For Bluetooth, first turn it on in the settings. Coming soon: AirPods. The app can already read them, but this is not tested on real ones yet. Not tested: SteelSeries wireless headsets Arctis 1, 7, 7+, 7P, 7X and 9, Arctis Nova 3P, 3X, 5, 7 and Pro, and GameBuds. Logitech and Razer wireless keyboards. Bluetooth keyboards and headsets of any brand, only if Windows shows their battery in its Bluetooth settings. First PS4 controller, from 2013, and Sony's USB adapter for PS4 controllers. Not supported: SteelSeries wireless keyboards, because how they report their battery is not publicly known. Other brands, such as Corsair, HyperX or Glorious, only work over Bluetooth, not with their USB receiver.">
 </picture></p>
 
 <p><picture>
@@ -144,7 +144,9 @@ Good to know:
 
 - If you have several mice, the one you are using is shown. Two mice on receivers of the same model cannot be
   told apart.
-- AirPods and other Bluetooth devices only show up while Bluetooth is on. Not every device tells when it is charging.
+- AirPods support is coming soon. The app already listens for them, but that is not tested on real ones yet. They may not
+  show up, and left and right may be swapped.
+- Bluetooth devices, AirPods included, only show up while Bluetooth is on. Not every device tells when it is charging.
 - A PS4 controller only knows its battery in steps of 10%, and the app shows the middle: 65% is anything from 60 to 69%.
   It guesses a little higher while it's on the cable, so it can also show another step after you plug it in again.
 - Over Bluetooth, a PS4 controller does not tell its battery until a program such as Steam asks for it. If you turn on

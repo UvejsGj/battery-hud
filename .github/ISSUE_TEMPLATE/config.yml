@@ -1,0 +1,2 @@
+# The app opens an empty issue with its own text in it, see src/issue.rs. That only works while this is true.
+blank_issues_enabled: true

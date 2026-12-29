@@ -1,0 +1,52 @@
+name: Something is wrong
+description: The app crashes, shows the wrong battery, or does something else it should not do.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens?
+      description: And what did you expect instead? A photo of the keyboard screen or a screenshot helps.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Battery HUD
+      description: It is at the bottom of the settings.
+      placeholder: 1.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows
+      options:
+        - Windows 11
+        - Windows 10
+    validations:
+      required: true
+  - type: input
+    id: keyboard
+    attributes:
+      label: Your keyboard
+      placeholder: Apex Pro TKL (2023), wired
+  - type: input
+    id: devices
+    attributes:
+      label: Your mouse, headset or controller
+      placeholder: G502 X Plus with its USB receiver
+  - type: dropdown
+    id: gg
+    attributes:
+      label: Is SteelSeries GG running?
+      options:
+        - "Yes"
+        - "No"
+        - I don't know
+  - type: textarea
+    id: log
+    attributes:
+      label: Problem log
+      description: If the app crashed or closed by itself, click Problem log in the settings and copy the last lines.
+      render: text

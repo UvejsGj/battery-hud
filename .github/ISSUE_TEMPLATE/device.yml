@@ -1,0 +1,44 @@
+name: A device works, or does not
+description: Tell me about a mouse, keyboard, headset or controller. It also helps to know what works.
+title: "Device: "
+body:
+  - type: input
+    id: device
+    attributes:
+      label: Which device?
+      placeholder: Logitech G Pro X Superlight
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: How is it connected?
+      options:
+        - With its USB receiver
+        - Over Bluetooth
+        - With a cable
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Does it work?
+      options:
+        - Yes, its battery is shown and looks right
+        - It is there, but the battery is wrong or unknown
+        - No, it is not there
+        - It is a keyboard, and nothing shows up on its screen
+    validations:
+      required: true
+  - type: textarea
+    id: facts
+    attributes:
+      label: What the app sees
+      description: >-
+        Click "Something missing?" in the panel and copy the text from there. It has the models of your USB and Bluetooth
+        devices, but no serial numbers.
+      render: text
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
